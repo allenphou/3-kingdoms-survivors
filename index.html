@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#1a120c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="3 Kingdoms Survivors">
+  <meta name="application-name" content="3 Kingdoms Survivors">
+  <meta name="description" content="3 Kingdoms Survivors 三国幸存者 — hold the ford at the Battle of Baima, 200 CE.">
+  <title>3 Kingdoms Survivors</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/game.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="game" width="390" height="700" aria-hidden="true"></canvas>
+
+    <section id="screen-title" class="screen is-open">
+      <div class="art-gap" aria-hidden="true"></div>
+      <div class="sheet can-scroll">
+        <p class="seal-line"><span class="mini-seal" aria-hidden="true">三</span> 建安五年 · Jian'an 5 · 200 CE</p>
+        <h1>
+          <span class="title-en">3 Kingdoms Survivors</span>
+          <span class="title-row">
+            <span class="title-zh" lang="zh-Hans">三国幸存者</span>
+            <button type="button" class="speak" data-speak="三国幸存者" aria-label="Pronounce 三国幸存者 Sānguó Xìngcúnzhě">
+              <span aria-hidden="true">听</span>
+            </button>
+            <button type="button" class="chip" data-entry="about">典籍 · Lore</button>
+          </span>
+          <span class="title-py">Sānguó Xìngcúnzhě</span>
+        </h1>
+        <p class="lede">Hold the ford at Baima. <span lang="zh-Hans">守住白马津。</span></p>
+        <p class="lede lede-small">Late Eastern Han, before Wei, Shu, and Wu were kingdoms. <span lang="zh-Hans">东汉末年，三国尚未立国。</span></p>
+
+        <div class="map-block">
+          <div class="map-block-head">
+            <p class="card-kicker">Stage map 舆图 · circa 230 CE</p>
+            <button type="button" class="chip" data-entry="atlas">How to read 读图</button>
+          </div>
+          <div id="title-map" class="map-host"></div>
+        </div>
+
+        <p class="best-line" id="best-line">Best 最佳 —</p>
+
+        <div class="hero-pick" id="hero-pick">
+          <article class="info-card hero-select is-selected" id="card-guan">
+            <div class="card-seal" aria-hidden="true">关</div>
+            <div class="card-body">
+              <p class="card-kicker">Hero 武将 · Guān Yǔ</p>
+              <h2>Guan Yu <span lang="zh-Hans">关羽</span></h2>
+              <p class="py-line">Courtesy name Yunchang <span lang="zh-Hans">云长</span> · Yúncháng</p>
+              <div class="chip-row">
+                <button type="button" class="speak" data-speak="关羽" aria-label="Pronounce 关羽">听 <span lang="zh-Hans">关羽</span></button>
+                <button type="button" class="speak" data-speak="云长" aria-label="Pronounce 云长">听 <span lang="zh-Hans">云长</span></button>
+                <button type="button" class="chip" id="chip-hero" data-entry="guan-yu">About 人物</button>
+                <button type="button" class="chip hero-hit" id="pick-guan" data-hero="guan-yu" aria-pressed="true">选用 · Selected</button>
+              </div>
+            </div>
+          </article>
+          <article class="info-card hero-select" id="card-zhuge">
+            <div class="card-seal" aria-hidden="true">诸</div>
+            <div class="card-body">
+              <p class="card-kicker">Hero 武将 · Zhūgě Liàng</p>
+              <h2>Zhuge Liang <span lang="zh-Hans">诸葛亮</span></h2>
+              <p class="py-line">Courtesy name Kongming <span lang="zh-Hans">孔明</span> · Kǒngmíng</p>
+              <p class="place-en">Feather Fan <span lang="zh-Hans">羽扇</span> · Battle of Red Cliffs</p>
+              <div class="chip-row">
+                <button type="button" class="speak" data-speak="诸葛亮" aria-label="Pronounce 诸葛亮">听 <span lang="zh-Hans">诸葛亮</span></button>
+                <button type="button" class="speak" data-speak="孔明" aria-label="Pronounce 孔明">听 <span lang="zh-Hans">孔明</span></button>
+                <button type="button" class="speak" data-speak="羽扇" aria-label="Pronounce 羽扇">听 <span lang="zh-Hans">羽扇</span></button>
+                <button type="button" class="chip" data-entry="zhuge-liang">About 人物</button>
+                <button type="button" class="chip hero-hit" id="pick-zhuge" data-hero="zhuge" aria-pressed="false">选用 · Select</button>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <article class="info-card stage-card" id="stage-card">
+          <div class="card-seal" aria-hidden="true">白</div>
+          <div class="card-body">
+            <p class="card-kicker">Stage 战场 · Báimǎ zhī Zhàn</p>
+            <h2>Battle of Baima <span lang="zh-Hans">白马之战</span></h2>
+            <p class="py-line">Present-day <span lang="zh-Hans">今河南省安阳市滑县</span></p>
+            <p class="place-en">Hua County, Anyang, Henan Province, China</p>
+            <div class="chip-row">
+              <button type="button" class="speak" data-speak="白马之战" aria-label="Pronounce 白马之战">听 <span lang="zh-Hans">白马之战</span></button>
+              <button type="button" class="chip" data-entry="hua-county" data-speak-place="滑县"><span lang="zh-Hans">滑县</span> Huá Xiàn</button>
+              <button type="button" class="chip" data-entry="anyang"><span lang="zh-Hans">安阳</span> Ānyáng</button>
+              <button type="button" class="chip" data-entry="henan"><span lang="zh-Hans">河南</span> Hénán</button>
+              <button type="button" class="chip" data-entry="yellow-river"><span lang="zh-Hans">黄河</span> Huáng Hé</button>
+              <button type="button" class="chip" id="chip-stage" data-entry="baima">About this place 此地</button>
+              <button type="button" class="chip hero-hit" data-hero="guan-yu">选用此战</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="info-card stage-card" id="stage-card-chibi">
+          <div class="card-seal" aria-hidden="true">赤</div>
+          <div class="card-body">
+            <p class="card-kicker">Stage 战场 · Chìbì zhī Zhàn</p>
+            <h2>Battle of Red Cliffs <span lang="zh-Hans">赤壁之战</span></h2>
+            <p class="py-line">208 CE · Present-day <span lang="zh-Hans">今湖北省咸宁市赤壁市</span></p>
+            <p class="place-en">Chibi, Xianning, Hubei Province, China · the Yangtze</p>
+            <div class="chip-row">
+              <button type="button" class="speak" data-speak="赤壁之战" aria-label="Pronounce 赤壁之战">听 <span lang="zh-Hans">赤壁之战</span></button>
+              <button type="button" class="chip" data-entry="chibi">About this place 此地</button>
+              <button type="button" class="chip hero-hit" data-hero="zhuge">选用此战</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="info-card" id="weapon-card">
+          <div class="card-seal" id="weapon-seal" aria-hidden="true">刀</div>
+          <div class="card-body">
+            <p class="card-kicker" id="weapon-kicker">Weapon 兵器 · Qīnglóng Yǎnyuèdāo</p>
+            <h2 id="weapon-title">Green Dragon Crescent Blade</h2>
+            <p class="py-line" id="weapon-line"><span lang="zh-Hans" id="weapon-zh">青龙偃月刀</span><span id="weapon-note"> · the Song-dynasty shape, later Guan Yu's blade in the Romance</span></p>
+            <div class="chip-row">
+              <button type="button" class="speak" id="weapon-speak" data-speak="青龙偃月刀" aria-label="Pronounce 青龙偃月刀">听 <span lang="zh-Hans">青龙偃月刀</span></button>
+              <button type="button" class="chip" id="chip-weapon" data-entry="weapon">About 兵器</button>
+            </div>
+          </div>
+        </article>
+
+        <p class="install-note">iPhone: Share → Add to Home Screen · <span lang="zh-Hans">分享 → 添加到主屏幕</span></p>
+      </div>
+      <div class="title-dock">
+        <div class="dock-row" role="group" aria-label="Choose a hero 选择武将">
+          <button type="button" class="btn btn-secondary hero-hit" id="dock-guan" data-hero="guan-yu" aria-pressed="true">关羽 · 白马</button>
+          <button type="button" class="btn btn-secondary hero-hit" id="dock-zhuge" data-hero="zhuge" aria-pressed="false">孔明 · 赤壁</button>
+        </div>
+        <button type="button" class="btn" id="btn-start">
+          <span class="btn-main" id="start-label">出战 · Guan Yu at Baima</span>
+          <small>chū zhàn</small>
+        </button>
+        <div class="dock-row">
+          <button type="button" class="btn btn-secondary" id="btn-map">
+            <span class="btn-main"><span lang="zh-Hans">全图</span> · Full map</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="btn-codex">
+            <span class="btn-main"><span lang="zh-Hans">典籍</span> · Codex</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <div id="hud" class="hud" hidden>
+      <div class="hud-top">
+        <div class="hud-stat">
+          <span class="hud-kicker">Time 时间</span>
+          <strong id="hud-time">00:00</strong>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-kicker">Level 等级</span>
+          <strong id="hud-level">1</strong>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-kicker">Kills 斩敌</span>
+          <strong id="hud-kills">0</strong>
+        </div>
+      </div>
+      <div class="meter" id="hp-meter" role="meter" aria-label="Health 气血" aria-valuemin="0" aria-valuemax="100">
+        <span id="hp-fill"></span>
+      </div>
+      <div class="meter meter-xp" id="xp-meter" role="meter" aria-label="Experience 经验" aria-valuemin="0" aria-valuemax="100">
+        <span id="xp-fill"></span>
+      </div>
+      <div class="hud-row">
+        <div class="hud-weapon">
+          <span id="hud-weapon">偃月弧斩</span>
+          <small id="hud-objective">颜良 02:30</small>
+        </div>
+        <div class="hud-actions">
+          <button type="button" class="hud-btn" id="btn-place" data-entry="baima" aria-label="Battle of Baima 白马之战">白马</button>
+          <button type="button" class="hud-btn" id="btn-codex-hud" aria-label="Codex 典籍">典</button>
+          <button type="button" class="hud-btn" id="btn-pause" aria-label="Pause 暂停">停</button>
+          <button type="button" class="hud-btn" id="btn-mute" aria-label="Mute 静音" aria-pressed="false">音</button>
+        </div>
+      </div>
+      <div class="boss-meter" id="boss-meter" hidden>
+        <span class="boss-name" id="boss-name" lang="zh-Hans">颜良 Yan Liang</span>
+        <span id="boss-fill"></span>
+      </div>
+    </div>
+
+    <p id="hint" class="hint" hidden>Drag anywhere to move · <span lang="zh-Hans">任意处拖动移动</span></p>
+
+    <div id="stick" hidden aria-hidden="true"><div id="stick-knob"></div></div>
+
+    <section id="scroll" class="modal" role="dialog" aria-modal="true" aria-labelledby="scroll-title">
+      <div class="sheet modal-sheet can-scroll">
+        <p class="seal-line">史卷 · Historical Scroll</p>
+        <h2 id="scroll-title"><span lang="zh-Hans">一问</span> · One question</h2>
+        <p class="py-line">shí juàn</p>
+        <div class="chip-row">
+          <button type="button" class="speak" data-speak="史卷" aria-label="Pronounce 史卷">听 <span lang="zh-Hans">史卷</span> Shǐjuàn</button>
+        </div>
+        <p id="scroll-ask-en"></p>
+        <p id="scroll-ask-zh" lang="zh-Hans"></p>
+        <div id="scroll-terms" class="chip-row"></div>
+        <div id="scroll-choices" class="scroll-choices"></div>
+        <p id="scroll-result" class="lede" hidden></p>
+        <div id="scroll-fact" class="scroll-fact" hidden>
+          <p id="scroll-fact-en"></p>
+          <p id="scroll-fact-zh" lang="zh-Hans"></p>
+          <button type="button" class="speak" id="scroll-fact-hear" data-speak="" aria-label="Pronounce the answer">听</button>
+        </div>
+        <button type="button" class="btn" id="btn-scroll-continue" hidden>
+          <span class="btn-main"><span lang="zh-Hans">继续</span> · Continue</span>
+          <small>jìxù</small>
+        </button>
+      </div>
+    </section>
+
+    <section id="levelup" class="modal" role="dialog" aria-modal="true" aria-labelledby="levelup-title">
+      <div class="sheet modal-sheet can-scroll">
+        <p class="seal-line">等级提升 · Level up</p>
+        <h2 id="levelup-title"><span lang="zh-Hans">选择强化</span> · Choose one</h2>
+        <p class="py-line">xuǎnzé qiánghuà</p>
+        <div id="levelup-cards"></div>
+      </div>
+    </section>
+
+    <section id="milestone" class="modal" role="dialog" aria-modal="true" aria-labelledby="milestone-title">
+      <div class="sheet modal-sheet">
+        <p class="seal-line">战报 · Milestone</p>
+        <h2 id="milestone-title">颜良突阵</h2>
+        <p class="lede" id="milestone-copy">Yan Liang takes the field. The command canopy is the man.</p>
+        <div class="chip-row">
+          <button type="button" class="speak" id="milestone-speak" data-speak="颜良" aria-label="Pronounce 颜良">听 <span lang="zh-Hans">颜良</span> Yán Liáng</button>
+          <button type="button" class="chip" id="milestone-about" data-entry="yan-liang">About 颜良</button>
+        </div>
+        <button type="button" class="btn" id="btn-milestone">
+          <span class="btn-main"><span lang="zh-Hans">迎战</span> · Face him</span>
+          <small>yíng zhàn</small>
+        </button>
+      </div>
+    </section>
+
+    <section id="pause" class="modal" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+      <div class="sheet modal-sheet">
+        <p class="seal-line">3 Kingdoms Survivors</p>
+        <h2 id="pause-title"><span lang="zh-Hans">暂停</span> · Paused</h2>
+        <div class="action-row">
+          <button type="button" class="btn" id="btn-resume"><span class="btn-main"><span lang="zh-Hans">继续</span> · Resume</span><small>jìxù</small></button>
+          <button type="button" class="btn btn-secondary" id="btn-codex-pause"><span class="btn-main"><span lang="zh-Hans">典籍</span> · Codex</span><small>diǎnjí</small></button>
+          <button type="button" class="btn btn-secondary" id="btn-map-pause"><span class="btn-main"><span lang="zh-Hans">舆图</span> · Map</span><small>yútú</small></button>
+          <button type="button" class="btn btn-secondary" id="btn-restart-pause"><span class="btn-main"><span lang="zh-Hans">再战</span> · Restart</span><small>zàizhàn</small></button>
+          <button type="button" class="btn btn-secondary" id="btn-title-pause"><span class="btn-main"><span lang="zh-Hans">回标题</span> · Title</span><small>huí biāotí</small></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="gameover" class="modal" role="dialog" aria-modal="true" aria-labelledby="over-title">
+      <div class="sheet modal-sheet can-scroll">
+        <p class="seal-line">力竭 · Game Over</p>
+        <h2 id="over-title"><span lang="zh-Hans">阵破</span></h2>
+        <p class="lede" id="over-reason">The vanguard broke through.</p>
+        <dl class="stats" id="over-stats"></dl>
+        <div class="action-row">
+          <button type="button" class="btn" id="btn-restart-over"><span class="btn-main"><span lang="zh-Hans">再战</span> · Restart</span><small>zàizhàn</small></button>
+          <button type="button" class="btn btn-secondary" id="btn-codex-over"><span class="btn-main"><span lang="zh-Hans">典籍</span> · Codex</span><small>diǎnjí</small></button>
+          <button type="button" class="btn btn-secondary" id="btn-title-over"><span class="btn-main"><span lang="zh-Hans">回标题</span> · Title</span></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="victory" class="modal" role="dialog" aria-modal="true" aria-labelledby="victory-title">
+      <div class="sheet modal-sheet can-scroll">
+        <p class="seal-line" id="victory-kicker">凯旋 · Victory</p>
+        <h2 id="victory-title"><span lang="zh-Hans">白马围解</span></h2>
+        <p class="lede" id="victory-copy"></p>
+        <dl class="stats" id="victory-stats"></dl>
+        <div class="chip-row">
+          <button type="button" class="chip" id="victory-entry" data-entry="baima">Battle 战史</button>
+          <button type="button" class="speak" id="victory-speak" data-speak="白马之战" aria-label="Pronounce 白马之战">听 <span lang="zh-Hans">白马之战</span></button>
+        </div>
+        <div class="action-row">
+          <button type="button" class="btn" id="btn-restart-win"><span class="btn-main"><span lang="zh-Hans">再战</span> · Restart</span><small>zàizhàn</small></button>
+          <button type="button" class="btn btn-secondary" id="btn-codex-win"><span class="btn-main"><span lang="zh-Hans">典籍</span> · Codex</span><small>diǎnjí</small></button>
+          <button type="button" class="btn btn-secondary" id="btn-title-win"><span class="btn-main"><span lang="zh-Hans">回标题</span> · Title</span></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="codex" class="modal" role="dialog" aria-modal="true" aria-labelledby="codex-title">
+      <div class="sheet modal-sheet can-scroll">
+        <div class="modal-head">
+          <div>
+            <p class="seal-line">典籍 · Codex</p>
+            <h2 id="codex-title">History, the Romance, and this game</h2>
+            <p class="py-line" lang="zh-Hans">史书、演义与本作</p>
+          </div>
+          <button type="button" class="hud-btn close-btn" id="btn-codex-close" aria-label="Close 关闭">关</button>
+        </div>
+        <button type="button" class="btn btn-secondary" id="btn-map-codex"><span class="btn-main"><span lang="zh-Hans">舆图</span> · Three Kingdoms map</span><small>yútú</small></button>
+        <div id="codex-list"></div>
+        <footer class="sources">
+          <p><strong>Sources 出处.</strong> Chen Shou, <span lang="zh-Hans">《三国志》</span>: Wei shu, Annals of Emperor Wu <span lang="zh-Hans">魏书·武帝纪</span>; Shu shu, Biography of Guan Yu <span lang="zh-Hans">蜀书·关羽传</span>; Biography of Zhuge Liang <span lang="zh-Hans">诸葛亮传</span>. Wu shu, Biography of Zhou Yu <span lang="zh-Hans">吴书·周瑜传</span>. Crescent polearm: illustrated as <span lang="zh-Hans">掩月刀</span> in the Northern Song <span lang="zh-Hans">《武经总要》</span> (compiled about 1040–1044). The name Green Dragon Crescent Blade is the Romance's. Place: Hua County People's Government historical survey; Baima city site at Baimaqiang Village, Liugu Town, listed by Henan in 2021. The map is a latitude-longitude sketch of the three states around 230 CE. Battle pins use the modern places named in each entry.</p>
+        </footer>
+      </div>
+    </section>
+
+    <section id="atlas" class="modal" role="dialog" aria-modal="true" aria-labelledby="atlas-title">
+      <div class="sheet modal-sheet can-scroll">
+        <div class="modal-head">
+          <div>
+            <p class="seal-line">舆图 · Map</p>
+            <h2 id="atlas-title">3 Kingdoms Survivors</h2>
+            <p class="py-line" lang="zh-Hans">三国幸存者 · 约公元230年</p>
+          </div>
+          <button type="button" class="hud-btn close-btn" id="btn-atlas-close" aria-label="Close 关闭">关</button>
+        </div>
+        <p class="lede">Tap a state or a battle. Only Baima can be fought. <span lang="zh-Hans">点开国名或战地。只有白马可以出战。</span></p>
+        <div id="atlas-map" class="map-host"></div>
+      </div>
+    </section>
+
+    <section id="dive" class="modal" role="dialog" aria-modal="true" aria-labelledby="dive-title">
+      <div class="sheet modal-sheet can-scroll" id="dive-sheet"></div>
+    </section>
+
+    <div id="toast" class="toast" role="status" hidden></div>
+    <div id="speech-note" class="toast toast-note" role="status" hidden></div>
+  </div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

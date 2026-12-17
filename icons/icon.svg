@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="3 Kingdoms Survivors">
+  <rect width="512" height="512" fill="#c5332a"/>
+  <circle cx="256" cy="256" r="188" fill="none" stroke="#f0d48a" stroke-width="10"/>
+  <circle cx="256" cy="256" r="170" fill="none" stroke="#c6a15b" stroke-width="3"/>
+  <text x="256" y="168" text-anchor="middle" font-family="WenQuanYi Micro Hei, Noto Sans CJK SC, sans-serif" font-size="64" fill="#f3e6cf">三国</text>
+  <path d="M150 214c22-78 190-78 212 0-36-28-176-28-212 0z" fill="#1b735c" stroke="#f0d48a" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M186 206c16-36 124-36 140 0" fill="none" stroke="#8fd0b4" stroke-width="8" stroke-linecap="round"/>
+  <rect x="248" y="206" width="16" height="128" rx="4" fill="#f0d48a"/>
+  <circle cx="256" cy="340" r="7" fill="#f0d48a"/>
+  <text x="256" y="392" text-anchor="middle" font-family="Liberation Serif, DejaVu Serif, Palatino, serif" font-size="28" letter-spacing="2" fill="#f0d48a">3 KINGDOMS</text>
+  <text x="256" y="424" text-anchor="middle" font-family="Liberation Serif, DejaVu Serif, Palatino, serif" font-size="22" letter-spacing="3" fill="#f3e6cf">SURVIVORS</text>
+</svg>
