@@ -1,4 +1,4 @@
-const CACHE = "tks-chibi-v3";
+const CACHE = "tks-english-v4";
 const ASSETS = [
   "./",
   "./index.html",
@@ -8,11 +8,10 @@ const ASSETS = [
   "./js/game.js",
   "./js/ui.js",
   "./js/content.js",
-  "./js/roster.js",
+  "./js/data.js",
   "./js/geo.js",
   "./js/map.js",
   "./js/audio.js",
-  "./js/speech.js",
   "./icons/icon.svg",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

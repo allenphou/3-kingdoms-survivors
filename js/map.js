@@ -57,7 +57,7 @@ function clampLabel(x, y) {
   ];
 }
 
-function makeButton(className, entry, zh, sub, extra) {
+function makeButton(className, entry, label, sub, extra) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = className;
@@ -66,11 +66,13 @@ function makeButton(className, entry, zh, sub, extra) {
     for (const [key, value] of Object.entries(extra)) btn.dataset[key] = value;
   }
   const name = document.createElement("span");
-  name.lang = "zh-Hans";
-  name.textContent = zh;
-  const small = document.createElement("small");
-  small.textContent = sub;
-  btn.append(name, small);
+  name.textContent = label;
+  btn.append(name);
+  if (sub) {
+    const small = document.createElement("small");
+    small.textContent = sub;
+    btn.append(small);
+  }
   return btn;
 }
 
@@ -144,9 +146,9 @@ export function mountMap(root) {
   }));
 
   const riverLabels = [
-    { line: YELLOW, lon: 115.5, text: "黄河", fill: "#6a4516", dy: -8 },
-    { line: YANGTZE, lon: 115.4, text: "长江", fill: "#1c2838", dy: 14 },
-    { line: HUAI, lon: 116.2, text: "淮河", fill: "#3d4c62", dy: -7 },
+    { line: YELLOW, lon: 115.5, text: "Yellow River", fill: "#6a4516", dy: -8 },
+    { line: YANGTZE, lon: 115.4, text: "Yangtze", fill: "#1c2838", dy: 14 },
+    { line: HUAI, lon: 116.2, text: "Huai", fill: "#3d4c62", dy: -7 },
   ];
   for (const label of riverLabels) {
     const point = label.line.find((p) => Math.abs(p[0] - label.lon) < 0.35) || label.line[4];
@@ -156,7 +158,7 @@ export function mountMap(root) {
       y: (y + label.dy).toFixed(1),
       fill: label.fill,
       "font-size": "11",
-      "font-family": "Songti SC, Palatino, serif",
+      "font-family": "Palatino, Georgia, serif",
       "text-anchor": "middle",
     });
     text.textContent = label.text;
@@ -169,9 +171,9 @@ export function mountMap(root) {
     y: (qin[1] - 8).toFixed(1),
     fill: "#5c4632",
     "font-size": "10",
-    "font-family": "Songti SC, Palatino, serif",
+    "font-family": "Palatino, Georgia, serif",
   });
-  qinText.textContent = "秦岭";
+  qinText.textContent = "Qinling";
   svg.append(qinText);
 
   for (const battle of BATTLES) {
@@ -196,17 +198,15 @@ export function mountMap(root) {
     const btn = makeButton(
       battle.playable ? "map-pin is-live" : "map-pin",
       battle.id,
-      battle.zh,
-      battle.playable ? "Play 可战" : "Coming Soon",
+      battle.en,
+      battle.playable ? "Play" : "Coming Soon",
       { playable: battle.playable ? "true" : "false" }
     );
     btn.style.left = `${(lx / VB_W) * 100}%`;
     btn.style.top = `${(ly / VB_H) * 100}%`;
     btn.setAttribute(
       "aria-label",
-      battle.playable
-        ? `${battle.en} ${battle.zh}, playable`
-        : `${battle.en} ${battle.zh}, Coming Soon`
+      battle.playable ? `${battle.en}, playable` : `${battle.en}, Coming Soon`
     );
     stage.append(btn);
   }
@@ -225,19 +225,19 @@ export function mountMap(root) {
       y: (y + cap.dy).toFixed(1),
       fill: "#1a120c",
       "font-size": "9",
-      "font-family": "Songti SC, Palatino, serif",
+      "font-family": "Palatino, Georgia, serif",
     });
-    text.textContent = cap.zh;
+    text.textContent = cap.en;
     svg.append(text);
   }
 
   for (const state of STATE_LABELS) {
     const [x, y] = project(state.lon, state.lat);
     const [lx, ly] = clampLabel(x, y);
-    const btn = makeButton("map-state", state.id, state.zh, state.en, { state: state.id });
+    const btn = makeButton("map-state", state.id, state.en, "", { state: state.id });
     btn.style.left = `${(lx / VB_W) * 100}%`;
     btn.style.top = `${(ly / VB_H) * 100}%`;
-    btn.setAttribute("aria-label", `${state.en} ${state.zh} ${state.py}`);
+    btn.setAttribute("aria-label", state.en);
     stage.append(btn);
   }
 
@@ -246,10 +246,10 @@ export function mountMap(root) {
     y: "40",
     fill: "#1a120c",
     "font-size": "12",
-    "font-family": "Songti SC, Palatino, serif",
+    "font-family": "Palatino, Georgia, serif",
     "text-anchor": "middle",
   });
-  north.textContent = "北";
+  north.textContent = "N";
   svg.append(svgEl("path", { d: "M332 22 L337 34 L327 34 Z", fill: "#1a120c" }));
   svg.append(north);
 
@@ -258,9 +258,9 @@ export function mountMap(root) {
     y: "428",
     fill: "#3a2a1e",
     "font-size": "9",
-    "font-family": "Palatino, Songti SC, serif",
+    "font-family": "Palatino, Georgia, serif",
   });
-  caption.textContent = "约公元230年 · circa 230 CE";
+  caption.textContent = "circa 230 CE";
   svg.append(caption);
 
   stage.prepend(svg);
@@ -268,12 +268,12 @@ export function mountMap(root) {
   const legend = document.createElement("div");
   legend.className = "map-legend";
   const items = [
-    ["wei", "swatch swatch-wei", "曹魏 Cao Wei"],
-    ["shu", "swatch swatch-shu", "蜀汉 Shu Han"],
-    ["wu", "swatch swatch-wu", "东吴 Eastern Wu"],
-    ["baima", "dot dot-live", "白马可战"],
-    ["chibi", "dot dot-live", "赤壁可战"],
-    ["atlas", "dot", "Coming Soon 尚未出战"],
+    ["wei", "swatch swatch-wei", "Cao Wei"],
+    ["shu", "swatch swatch-shu", "Shu Han"],
+    ["wu", "swatch swatch-wu", "Eastern Wu"],
+    ["baima", "dot dot-live", "Baima: Play"],
+    ["chibi", "dot dot-live", "Chibi: Play"],
+    ["atlas", "dot", "Coming Soon"],
   ];
   for (const [entry, markClass, label] of items) {
     const btn = document.createElement("button");
@@ -289,13 +289,7 @@ export function mountMap(root) {
 
   const note = document.createElement("p");
   note.className = "map-caption";
-  note.append(
-    document.createTextNode("Borders circa 230 CE, after Yiling and before Shu fell. Pins for 200 and 208 sit on that later map. Baima and Red Cliffs can be fought. "),
-  );
-  const zh = document.createElement("span");
-  zh.lang = "zh-Hans";
-  zh.textContent = "约公元230年。200年与208年的战地标在后来的疆界上。简图，不是实测军图。";
-  note.append(zh);
+  note.textContent = "Borders circa 230 CE, after Yiling and before Shu fell. Pins for 200 and 208 sit on that later map. Baima and Red Cliffs can be fought. A classroom sketch, not a survey.";
 
   frame.append(stage, legend, note);
   root.append(frame);

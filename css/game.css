@@ -13,8 +13,8 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
-  --serif: "Iowan Old Style", Palatino, "Palatino Linotype", "Songti SC", "STSong", "PMingLiU", "Noto Serif CJK SC", serif;
-  --sans: "PingFang SC", "Hiragino Sans GB", "WenQuanYi Micro Hei", "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --serif: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -335,7 +335,9 @@ h1 { margin: 0 0 8px; }
 .hud-actions { display: flex; gap: 6px; pointer-events: auto; }
 .hud-btn, .close-btn {
   pointer-events: auto;
-  width: 44px;
+  width: auto;
+  min-width: 44px;
+  padding: 0 8px;
   height: 44px;
   border-radius: 12px;
   border: 1px solid var(--gold-2);
@@ -345,6 +347,24 @@ h1 { margin: 0 0 8px; }
   font-size: 15px;
 }
 .hud-btn[aria-pressed="true"] { background: var(--vermilion-deep); }
+.hud-pips {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  pointer-events: none;
+}
+.hud-pips span {
+  background: rgba(26, 18, 12, 0.82);
+  color: var(--paper);
+  border-radius: 10px;
+  padding: 4px 10px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-shadow: none;
+}
+.hud-pips strong { font-family: var(--serif); font-size: 16px; color: var(--gold-2); }
+.hud-btn { white-space: nowrap; font-size: 13px; }
 
 .boss-meter {
   margin-top: 6px;
@@ -414,7 +434,7 @@ h1 { margin: 0 0 8px; }
   justify-content: center;
 }
 .modal.is-open { display: flex; }
-#scroll { z-index: 25; }
+#chest { z-index: 22; }
 #codex { z-index: 30; }
 #atlas { z-index: 35; }
 #dive { z-index: 40; }
@@ -422,7 +442,7 @@ h1 { margin: 0 0 8px; }
 
 .modal-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 
-#levelup-cards, #codex-list { display: grid; gap: 8px; margin-top: 10px; }
+#levelup-cards, #chest-cards, #codex-list { display: grid; gap: 8px; margin-top: 10px; }
 
 .choice {
   display: grid;
@@ -505,7 +525,7 @@ h1 { margin: 0 0 8px; }
   line-height: 1.4;
   text-align: center;
 }
-.toast[hidden], .hud[hidden], #hint[hidden], #stick[hidden], #boss-meter[hidden] { display: none !important; }
+[hidden] { display: none !important; }
 
 button:focus-visible, .chip:focus-visible, .speak:focus-visible {
   outline: 3px solid var(--gold-2);
@@ -571,7 +591,7 @@ button:focus-visible, .chip:focus-visible, .speak:focus-visible {
   white-space: normal;
   max-width: 66px;
 }
-.map-state { max-width: 88px; }
+.map-state { max-width: 112px; }
 .map-state small { white-space: nowrap; max-width: none; }
 .map-pin.is-live {
   border-color: var(--vermilion);
@@ -614,6 +634,57 @@ button:focus-visible, .chip:focus-visible, .speak:focus-visible {
   color: var(--vermilion-deep);
   font-weight: 750;
 }
+
+.choice-mark {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--ink);
+  color: var(--gold-2);
+  font-family: var(--serif);
+  font-weight: 700;
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  margin: 8px 0 12px;
+}
+.stat-grid div {
+  background: rgba(255, 250, 240, 0.75);
+  border-radius: 10px;
+  padding: 6px 8px;
+}
+.stat-grid span {
+  display: block;
+  font-size: 11px;
+  color: var(--jade);
+  font-weight: 750;
+}
+.stat-grid strong { font-family: var(--serif); font-size: 16px; }
+.loadout { list-style: none; padding: 0; margin: 6px 0 12px; }
+.loadout li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(198, 161, 91, 0.45);
+}
+.loadout-note {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 12px;
+  border-bottom: 0;
+}
+.badge {
+  color: var(--vermilion-deep);
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+}
+#pause h3, #chest h2, #levelup h2 { margin-bottom: 4px; }
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto; }

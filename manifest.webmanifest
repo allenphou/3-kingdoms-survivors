@@ -1,7 +1,7 @@
 {
   "name": "3 Kingdoms Survivors",
   "short_name": "3 Kingdoms Survivors",
-  "description": "3 Kingdoms Survivors 三国幸存者 — Hold the ford at Baima, 200 CE. A survivor-style battle for iPhone Safari.",
+  "description": "Hold Baima or Red Cliffs. A survivor-style battle for iPhone Safari.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

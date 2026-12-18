@@ -152,23 +152,23 @@ export const QINLING = [
 ];
 
 export const BATTLES = [
-  { id: "baima", lon: 114.55, lat: 35.62, playable: true, zh: "白马", en: "Baima", dx: 90, dy: -18 },
-  { id: "guandu", lon: 114.03, lat: 34.84, playable: false, zh: "官渡", en: "Guandu", dx: -96, dy: -28 },
-  { id: "chibi", lon: 113.63, lat: 29.87, playable: true, zh: "赤壁", en: "Chibi", dx: -22, dy: 52 },
-  { id: "hefei", lon: 117.28, lat: 31.86, playable: false, zh: "合肥", en: "Hefei", dx: 58, dy: -6 },
-  { id: "yiling", lon: 111.42, lat: 30.53, playable: false, zh: "夷陵", en: "Yiling", dx: -108, dy: -36 },
+  { id: "baima", lon: 114.55, lat: 35.62, playable: true, en: "Baima", dx: 90, dy: -18 },
+  { id: "guandu", lon: 114.03, lat: 34.84, playable: false, en: "Guandu", dx: -96, dy: -28 },
+  { id: "chibi", lon: 113.63, lat: 29.87, playable: true, en: "Chibi", dx: -22, dy: 52 },
+  { id: "hefei", lon: 117.28, lat: 31.86, playable: false, en: "Hefei", dx: 58, dy: -6 },
+  { id: "yiling", lon: 111.42, lat: 30.53, playable: false, en: "Yiling", dx: -108, dy: -36 },
 ];
 
 export const CAPITALS = [
-  { id: "wei", lon: 112.45, lat: 34.62, zh: "洛阳", en: "Luoyang", dx: -36, dy: -14 },
-  { id: "shu", lon: 104.07, lat: 30.67, zh: "成都", en: "Chengdu", dx: 8, dy: 16 },
-  { id: "wu", lon: 118.78, lat: 32.06, zh: "建业", en: "Jianye", dx: 22, dy: 16 },
+  { id: "wei", lon: 112.45, lat: 34.62, en: "Luoyang", dx: -36, dy: -14 },
+  { id: "shu", lon: 104.07, lat: 30.67, en: "Chengdu", dx: 8, dy: 16 },
+  { id: "wu", lon: 118.78, lat: 32.06, en: "Jianye", dx: 22, dy: 16 },
 ];
 
 export const STATE_LABELS = [
-  { id: "wei", lon: 113.5, lat: 40.5, zh: "曹魏", py: "Cáo Wèi", en: "Cao Wei" },
-  { id: "shu", lon: 104.15, lat: 27.35, zh: "蜀汉", py: "Shǔ Hàn", en: "Shu Han" },
-  { id: "wu", lon: 116.6, lat: 23.6, zh: "东吴", py: "Dōng Wú", en: "Eastern Wu" },
+  { id: "wei", lon: 113.5, lat: 40.5, en: "Cao Wei" },
+  { id: "shu", lon: 104.15, lat: 27.35, en: "Shu Han" },
+  { id: "wu", lon: 116.6, lat: 23.6, en: "Eastern Wu" },
 ];
 
 export function pointInPoly(lon, lat, poly) {

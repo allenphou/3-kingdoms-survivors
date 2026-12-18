@@ -1,10 +1,10 @@
 # 3 Kingdoms Survivors
 
-三国幸存者. A one-handed survivor-style battle in the browser, made for iPhone Safari. Play Guan Yu 关羽 at the Battle of Baima 白马之战 in 200 CE, or Zhuge Liang 诸葛亮 at the Battle of Red Cliffs 赤壁之战 in 208 CE. Move. The weapon attacks on its own: the Green Dragon Crescent Blade, or the Feather Fan.
+A one-handed survivor-style battle in the browser, made for iPhone Safari. Play Guan Yu at the Battle of Baima in 200 CE, or Zhuge Liang at the Battle of Red Cliffs in 208 CE. Move. Weapons attack on their own.
 
-The English title is **3 Kingdoms Survivors**. The Chinese subtitle stays **三国幸存者**.
+The title is **3 Kingdoms Survivors**. The whole game is in English.
 
-## Play
+## Run it
 
 From this folder:
 
@@ -12,16 +12,32 @@ From this folder:
 python3 -m http.server 8734
 ```
 
-Open `http://127.0.0.1:8734` on a phone or desktop. On iPhone: Share → Add to Home Screen. The icon, the home-screen name, and the page title all read 3 Kingdoms Survivors.
+Open `http://127.0.0.1:8734`. On an iPhone, use Share, then Add to Home Screen. The first tap or key unlocks sound. That is required by Safari.
 
-Drag anywhere on the battlefield, or use WASD / arrow keys. A level-up pauses the fight and offers three choices. The Codex (典籍) separates what the histories say, what the Romance adds, and what this game invented. Tap 听 beside a Chinese name to hear it when the phone has a zh-CN voice.
+## How to play
 
-## The map
+Drag anywhere on the battlefield, or use WASD / arrow keys. Pause with the on-screen Pause button, or with P / Escape. The pause screen lists your health, move speed, damage, area, cooldown, pickup range, and the rest of your build, plus every weapon and power-up.
 
-The title screen, the pause menu, and the Codex open a sketch of Cao Wei 曹魏, Shu Han 蜀汉, and Eastern Wu 东吴 around 230 CE, with the Yellow River and the Yangtze. Baima and Red Cliffs can be fought. Guandu, Hefei, and Yiling stay marked Coming Soon and can still be read. The borders are the middle of the Three Kingdoms age. Baima (200) and Red Cliffs (208) are earlier, pinned where the ground is today.
+A level-up pauses the fight and offers three choices. You can hold six weapons and six power-ups. A weapon at max rank evolves when you also own its paired power-up. The offer shows up on the next level-up, or in a supply chest dropped by an elite. Elites do not ask questions.
 
-Elite foes can drop a Historical Scroll 史卷. Picking it up pauses the fight for one bilingual question. A right answer raises the weapon a rank. A wrong answer shows the historical fact and still returns a little health and experience.
+Guan Yu starts with the Green Dragon Crescent Blade. Zhuge Liang starts with the Feather Fan. Other arms include the Whip, Magic Wand, Knife, Axe, Cross, Orbiting Tomes, Warding Aura, Holy Water, Fireball, Lightning Ring, and Star Pulse.
 
-## History and the Romance
+Four troop types take the field: Cavalry charge, Spearmen thrust, Archers keep their distance and shoot, and Swordsmen advance behind a shield. Yan Liang is the cavalry champion at Baima. Zhang Yun is the spear champion at Red Cliffs.
 
-Baima and Red Cliffs were late-Han battles. Wei, Shu, and Wu were not kingdoms yet. The crescent polearm associated with Guan Yu is the shape drawn in the Song-dynasty *Wujing Zongyao*; the histories do not name his weapon. Zhuge Liang's feather fan, and the east wind he summons, are the later image. Huang Gai proposed the fire ships. The Codex says so in both languages.
+## Sound
+
+Hits, weapon families, gem pickups, level-ups, chests, evolutions, and the battle music are synthesized in the browser. No audio files are loaded. Mute with the Audio button or the M key. Music pauses while the fight is paused or muted.
+
+## Map
+
+The title screen, the pause menu, and the Codex open a sketch of Cao Wei, Shu Han, and Eastern Wu around 230 CE, with the Yellow River, the Huai, the Yangtze, and the Qinling range. Baima and Red Cliffs can be fought. Guandu, Hefei, and Yiling stay marked Coming Soon and can still be read. The borders are the middle of the Three Kingdoms age. Baima (200) and Red Cliffs (208) are earlier, pinned on that later map where the ground is today.
+
+## What is history, and what is the novel
+
+Chen Shou's *Records of the Three Kingdoms* is the spine. *Romance of the Three Kingdoms* is the later novel. The Codex says which is which.
+
+Guan Yu did kill Yan Liang at Baima while serving Cao Cao. The crescent blade is the novel's image; the form shows up in the Song manual *Wujing Zongyao*, long after 200. Wen Chou is not this boss. Zhuge Liang was Liu Bei's envoy at Red Cliffs, not the commander of the fire ships. Huang Gai proposed that attack under Zhou Yu. The east wind and the feather fan are the later story. Cao Cao's fleet in 208 was still a Han army. Cao Wei was founded in 220.
+
+## Files
+
+`index.html`, `manifest.webmanifest`, `sw.js`, `css/game.css`, `js/`, and `icons/`. The service worker is network-first. Its cache name changes when the build changes, so a home-screen icon picks up the new version.

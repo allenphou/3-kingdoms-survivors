@@ -1,2147 +1,1898 @@
-import { ENEMIES, MEND, UPGRADES, WEAPONS, formatTime, xpNeeded } from "./content.js";
-import { CHIBI_ENEMIES, FANS, TRIVIA, stageMeta } from "./roster.js";
-import { sfx } from "./audio.js";
+import { audioDebug, setMusicActive, setMuted, sfx } from "./audio.js";
+import {
+  BOSS_AT,
+  ENEMIES,
+  HEROES,
+  HOLD_AT,
+  KINDS,
+  OFFER,
+  PASSIVES,
+  STAGES,
+  WEAPONS,
+  formatTime,
+  xpNeeded,
+} from "./data.js";
 
-const TAU = Math.PI * 2;
 const WORLD = 3400;
-const TSCALE = 0.5;
-const SAVE_KEY = "three-kingdoms-survivor-save-v1";
-const BOSS_AT = 150;
-const HOLD_AT = 300;
 const STEP = 1 / 60;
+const SAVE = "three-kingdoms-survivor-save-v1";
+const MAX_WEAPONS = 6;
+const MAX_PASSIVES = 6;
 
-const FONT = '"PingFang SC","Hiragino Sans GB","WenQuanYi Micro Hei","Noto Sans CJK SC","Microsoft YaHei",sans-serif';
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function clamp(v, a, b) {
-  return Math.max(a, Math.min(b, v));
-}
-
-function rand(a, b) {
-  return a + Math.random() * (b - a);
-}
-
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function next() {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+function loadSave() {
+  try {
+    return JSON.parse(localStorage.getItem(SAVE) || "{}") || {};
+  } catch (err) {
+    return {};
+  }
 }
 
-function makePool(n, factory) {
-  const list = [];
-  for (let i = 0; i < n; i++) list.push(factory());
-  return list;
-}
-
-function acquire(pool, factory) {
-  for (let i = 0; i < pool.length; i++) if (!pool[i].alive) return pool[i];
-  const item = factory();
-  pool.push(item);
-  return item;
-}
-
-function blankEnemy() {
-  return { alive: false };
-}
-function blankOrb() {
-  return { alive: false };
-}
-function blankSlash() {
-  return { alive: false };
-}
-function blankFlame() {
-  return { alive: false };
-}
-function blankShot() {
-  return { alive: false };
-}
-function blankBit() {
-  return { alive: false };
-}
-function blankText() {
-  return { alive: false };
+function writeSave(data) {
+  try {
+    localStorage.setItem(SAVE, JSON.stringify(data));
+  } catch (err) {
+    /* private mode can refuse storage; the fight still runs */
+  }
 }
 
 export function createGame(canvas) {
-  const ctx = canvas.getContext("2d", { alpha: false });
-  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const g = canvas.getContext("2d", { alpha: false });
+  const save0 = loadSave();
+  let muted = !!save0.muted;
+  setMuted(muted);
 
-  const player = {
-    x: WORLD * 0.5,
-    y: WORLD * 0.46,
-    r: 15,
-    hp: 100,
-    maxHp: 100,
-    face: -Math.PI / 2,
-    aim: -Math.PI / 2,
-    atk: 0.35,
-    swing: 0,
-    iframe: 0,
-  };
+  const hooks = { onFrame: null, onEvent: null };
+  const keys = new Set();
+  const touch = { active: false, x: 0, y: 0 };
+  const cam = { x: 0, y: 0 };
+  let viewW = 390;
+  let viewH = 844;
+  let dpr = 1;
+  let raf = 0;
+  let terrain = null;
+  let terrainStage = "";
+  let serial = 1;
 
-  const input = { kx: 0, ky: 0, tx: 0, ty: 0, touch: false };
-  const stats = { might: 0, haste: 0, speed: 0, pickup: 0, vitality: 0, guard: 0 };
+  const enemies = [];
+  const projectiles = [];
+  const gems = [];
+  const chests = [];
+  const arrows = [];
+  const slashes = [];
+  const puddles = [];
+  const bolts = [];
+  const rings = [];
+  const floats = [];
 
-  const enemies = makePool(80, blankEnemy);
-  const orbs = makePool(100, blankOrb);
-  const slashes = makePool(16, blankSlash);
-  const flames = makePool(64, blankFlame);
-  const shots = makePool(28, blankShot);
-  const bits = makePool(140, blankBit);
-  const texts = makePool(28, blankText);
-  const pending = [];
-
+  const player = { x: WORLD * 0.5, y: 1800, r: 14, facing: -Math.PI / 2, aim: -Math.PI / 2, iframe: 0 };
   const state = {
     mode: "title",
-    hero: "guan-yu",
+    hero: "guan",
     stage: "baima",
     time: 0,
-    idle: 0,
     level: 1,
     xp: 0,
     kills: 0,
-    weapon: 1,
-    damageDealt: 0,
-    slashCount: 0,
-    flameCount: 0,
-    gustCount: 0,
-    lastArc: WEAPONS[1].arc,
+    hp: 100,
+    weapons: [],
+    passives: {},
+    choices: [],
+    levelUps: 0,
     bossSpawned: false,
     bossDead: false,
-    boss: null,
-    winQueued: null,
-    victoryKind: null,
-    choices: [],
-    muted: false,
-    best: loadSave(),
-    lastHitEn: "",
-    lastHitZh: "",
+    winQueued: false,
+    holdWin: false,
+    held: false,
+    holdFire: false,
+    fired: 0,
+    seen: blankSeen(),
+    chestCd: 0,
+    spawnT: 0,
+    spawnN: 0,
+    eliteT: 16,
     shake: 0,
-    xpChain: 0,
-    xpChainT: 0,
-    toastsAt: { sixty: false, heavy: false },
-    scrollCd: 0,
-    asked: [],
-    question: null,
-    scrollGraded: false,
-    scrollCorrect: false,
-    scrollPick: -1,
-    scrollReward: "",
-    frame: 0,
-    fps: 0,
+    _d: null,
   };
 
-  let camX = 0;
-  let camY = 0;
-  let viewW = 390;
-  let viewH = 700;
-  let dpr = 1;
-  let markSerial = 1;
-  let onFrame = () => {};
-  let onEvent = () => {};
-  let terrain = null;
-  let raf = 0;
-  let lastTs = 0;
-  let acc = 0;
-  let fpsCount = 0;
-  let fpsStamp = 0;
-
-  function loadSave() {
-    const empty = { bestTime: 0, bestKills: 0, bestLevel: 0, muted: false };
-    try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return empty;
-      const data = JSON.parse(raw);
-      return {
-        bestTime: Number(data.bestTime) || 0,
-        bestKills: Number(data.bestKills) || 0,
-        bestLevel: Number(data.bestLevel) || 0,
-        muted: !!data.muted,
-      };
-    } catch {
-      return empty;
-    }
-  }
-
-  function persist() {
-    try {
-      localStorage.setItem(
-        SAVE_KEY,
-        JSON.stringify({
-          bestTime: state.best.bestTime,
-          bestKills: state.best.bestKills,
-          bestLevel: state.best.bestLevel,
-          muted: state.muted,
-        })
-      );
-    } catch {
-      /* private mode or a full disk should not crash the run */
-    }
-  }
-
-  function saveBest() {
-    state.best.bestTime = Math.max(state.best.bestTime, state.time);
-    state.best.bestKills = Math.max(state.best.bestKills, state.kills);
-    state.best.bestLevel = Math.max(state.best.bestLevel, state.level);
-    persist();
-  }
-
-  function weapons() {
-    return state.hero === "zhuge" ? FANS : WEAPONS;
-  }
-
-  function foeTable() {
-    return state.stage === "chibi" ? CHIBI_ENEMIES : ENEMIES;
-  }
-
-  function meta() {
-    return stageMeta(state.stage);
-  }
-
-  function derived() {
-    const w = weapons()[state.weapon];
-    return {
-      interval: w.interval * Math.pow(0.93, stats.haste),
-      damageMul: 1 + 0.12 * stats.might,
-      speed: 172 * (1 + 0.1 * stats.speed),
-      pickup: 150 + 38 * stats.pickup,
-      maxHp: 100 + 22 * stats.vitality,
-      guard: Math.max(0.5, 1 - 0.1 * stats.guard),
-      weapon: w,
-    };
+  function blankSeen() {
+    return { cavalry: 0, spear: 0, archer: 0, sword: 0, boss: 0 };
   }
 
   function emit(type) {
-    onEvent(type);
+    if (hooks.onEvent) hooks.onEvent(type);
   }
 
-  function resetPools() {
-    for (const list of [enemies, orbs, slashes, flames, shots, bits, texts]) {
-      for (const item of list) item.alive = false;
-    }
-    pending.length = 0;
+  function syncMusic() {
+    setMusicActive(state.mode === "playing" || state.mode === "title");
   }
 
-  function resetRun() {
-    resetPools();
-    player.x = WORLD * 0.5;
-    player.y = WORLD * 0.47;
-    player.hp = 100;
-    player.maxHp = 100;
-    player.face = -Math.PI / 2;
-    player.aim = -Math.PI / 2;
-    player.atk = 0.28;
-    player.swing = 0;
-    player.iframe = 0;
-    stats.might = 0;
-    stats.haste = 0;
-    stats.speed = 0;
-    stats.pickup = 0;
-    stats.vitality = 0;
-    stats.guard = 0;
+  function pass(id) {
+    return state.passives[id] || 0;
+  }
+
+  function derived() {
+    const might = pass("might");
+    const area = pass("area");
+    const cool = pass("cooldown");
+    const speed = pass("speed");
+    const pickup = pass("pickup");
+    const amount = pass("amount");
+    const armor = pass("armor");
+    const duration = pass("duration");
+    const recovery = pass("recovery");
+    const vitality = pass("vitality");
+    return {
+      damage: 1 + 0.12 * might,
+      area: 1 + 0.12 * area,
+      cooldown: Math.pow(0.92, cool),
+      speed: 172 * (1 + 0.1 * speed),
+      pickup: 150 + 38 * pickup,
+      amount,
+      armor: Math.max(0.45, 1 - 0.1 * armor),
+      duration: 1 + 0.15 * duration,
+      recovery,
+      maxHp: 100 + 22 * vitality,
+      might,
+      areaLv: area,
+      cool,
+      speedLv: speed,
+      pickupLv: pickup,
+    };
+  }
+
+  function statsFor(w) {
+    const def = WEAPONS[w.id];
+    const d = state._d || derived();
+    const n = def.evolved ? 0 : Math.max(0, w.level - 1);
+    const count = Math.min(8, def.count + (def.scales ? Math.floor(n / 2) + d.amount : 0));
+    const areaBehaviors = { arc: 1, aura: 1, puddle: 1, pulse: 1, orbit: 1 };
+    return {
+      damage: def.damage * (1 + 0.18 * n) * d.damage,
+      cooldown: Math.max(0.16, def.cooldown * Math.pow(0.93, n) * d.cooldown),
+      range: def.range * (1 + 0.06 * n) * (areaBehaviors[def.behavior] ? d.area : 1 + 0.04 * d.areaLv),
+      radius: def.radius * (1 + 0.05 * n) * (areaBehaviors[def.behavior] ? d.area : 1),
+      count,
+      arc: def.arc,
+      speed: def.speed,
+      life: def.life * (def.duration ? d.duration : 1),
+      pierce: def.pierce,
+      color: def.color,
+      behavior: def.behavior,
+      sound: def.sound,
+      look: def.look,
+      flame: !!def.flame,
+      spin: def.spin || 2.4,
+    };
+  }
+
+  function acquire(list, cap) {
+    for (let i = 0; i < list.length; i++) if (!list[i].alive) return list[i];
+    if (list.length >= cap) return null;
+    const item = { alive: false };
+    list.push(item);
+    return item;
+  }
+
+  function float(x, y, text) {
+    floats.push({ x, y, text, life: 0.7 });
+    if (floats.length > 28) floats.shift();
+  }
+
+  function stageMeta() {
+    return STAGES[state.stage] || STAGES.baima;
+  }
+
+  function heroMeta() {
+    return HEROES[state.hero] || HEROES.guan;
+  }
+
+  function resetRun(stage) {
+    state.stage = stage;
     state.time = 0;
     state.level = 1;
     state.xp = 0;
     state.kills = 0;
-    state.weapon = 1;
-    state.damageDealt = 0;
-    state.slashCount = 0;
-    state.flameCount = 0;
-    state.gustCount = 0;
-    state.lastArc = weapons()[1].arc;
+    state.levelUps = 0;
+    state.choices = [];
     state.bossSpawned = false;
     state.bossDead = false;
-    state.boss = null;
-    state.winQueued = null;
-    state.victoryKind = null;
-    state.choices = [];
-    state.lastHitEn = "";
-    state.lastHitZh = "";
+    state.winQueued = false;
+    state.holdWin = false;
+    state.held = false;
+    state.holdFire = false;
+    state.fired = 0;
+    state.seen = blankSeen();
+    state.chestCd = 0;
+    state.spawnT = 0.4;
+    state.spawnN = 0;
+    state.eliteT = 18;
     state.shake = 0;
-    state.xpChain = 0;
-    state.xpChainT = 0;
-    state.toastsAt.sixty = false;
-    state.toastsAt.heavy = false;
-    state.scrollCd = 0;
-    state.asked = [];
-    state.question = null;
-    state.scrollGraded = false;
-    state.scrollCorrect = false;
-    state.scrollPick = -1;
-    state.scrollReward = "";
-    input.kx = 0;
-    input.ky = 0;
-    input.tx = 0;
-    input.ty = 0;
-    input.touch = false;
-    camX = player.x - viewW / 2;
-    camY = player.y - viewH / 2;
-  }
-
-  function burst(x, y, color, n, speed) {
-    for (let i = 0; i < n; i++) {
-      const b = acquire(bits, blankBit);
-      const a = rand(0, TAU);
-      const s = rand(speed * 0.3, speed);
-      b.alive = true;
-      b.x = x;
-      b.y = y;
-      b.vx = Math.cos(a) * s;
-      b.vy = Math.sin(a) * s;
-      b.life = b.max = rand(0.18, 0.42);
-      b.color = color;
-      b.size = rand(1.5, 3.4);
+    state.passives = {};
+    const startId = state.hero === "zhuge" ? "fan" : "crescent";
+    state.weapons = [{ id: startId, level: 1, cd: 0.2, spin: Math.random() * 6, soundCd: 0.2, tick: 0 }];
+    state._d = derived();
+    state.hp = state._d.maxHp;
+    player.x = WORLD * 0.5;
+    player.y = stage === "chibi" ? 1720 : 1680;
+    player.facing = -Math.PI / 2;
+    player.aim = player.facing;
+    player.iframe = 0;
+    for (const list of [enemies, projectiles, gems, chests, arrows]) {
+      for (const item of list) item.alive = false;
     }
+    slashes.length = 0;
+    puddles.length = 0;
+    bolts.length = 0;
+    rings.length = 0;
+    floats.length = 0;
+    ensureTerrain(true);
+    const spots = [
+      [180, 10, "cavalry"],
+      [-160, 24, "spear"],
+      [16, -220, "archer"],
+      [36, 180, "sword"],
+    ];
+    for (const [dx, dy, kind] of spots) spawnEnemy(kind, player.x + dx, player.y + dy);
   }
 
-  function floatText(x, y, text, color) {
-    const t = acquire(texts, blankText);
-    t.alive = true;
-    t.x = x;
-    t.y = y;
-    t.vy = -38;
-    t.life = t.max = 0.55;
-    t.text = text;
-    t.color = color;
+  function setRoster(hero) {
+    state.hero = hero === "zhuge" ? "zhuge" : "guan";
+    state.stage = heroMeta().stage;
+    emit("roster");
   }
 
-  function spawnEnemy(kind, x, y) {
-    let alive = 0;
-    for (const e of enemies) if (e.alive) alive++;
-    if (alive >= 70 && kind !== "boss") return null;
-    const def = foeTable()[kind];
-    const e = acquire(enemies, blankEnemy);
-    const scale = kind === "boss" ? 1 : 1 + state.time / 140;
-    e.alive = true;
-    e.kind = kind;
-    e.look = def.look || kind;
-    e.elite = !!def.elite;
-    e.entry = def.entry;
-    e.en = def.en;
-    e.zh = def.zh;
-    e.shotEvery = def.shot || 0;
-    e.shotRange = def.shotRange || 210;
-    e.x = x;
-    e.y = y;
-    e.maxHp = Math.round(def.hp * (kind === "boss" ? 1 : scale));
-    e.hp = e.maxHp;
-    e.r = def.r;
-    e.speed = def.speed * (kind === "boss" ? 1 : 1 + Math.min(0.35, state.time / 400));
-    e.dmg = def.dmg;
-    e.xp = def.xp;
-    e.touchCd = 0.2;
-    e.shotCd = 0.8;
-    e.flash = 0;
-    e.hitBy = 0;
-    e.flameBy = 0;
-    e.charge = 0;
-    e.tele = kind === "boss" ? 1.7 : 0;
-    e.armor = def.armor || 1;
-    if (kind === "boss") state.boss = e;
-    return e;
-  }
-
-  function spawnRing() {
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * TAU + 0.4;
-      spawnEnemy("foot", player.x + Math.cos(a) * 118, player.y + Math.sin(a) * 118);
-    }
-  }
-
-  function spawnPos() {
-    const margin = 46;
-    const side = (Math.random() * 4) | 0;
-    let x = camX + rand(0, viewW);
-    let y = camY + rand(0, viewH);
-    if (side === 0) x = camX - margin;
-    if (side === 1) x = camX + viewW + margin;
-    if (side === 2) y = camY - margin;
-    if (side === 3) y = camY + viewH + margin;
-    return {
-      x: clamp(x, 48, WORLD - 48),
-      y: clamp(y, 48, WORLD - 48),
-    };
-  }
-
-  function pickKind() {
-    const t = state.time;
-    const bag = ["foot", "foot", "foot", "foot"];
-    if (t > 16) bag.push("skim", "skim");
-    if (t > 34) bag.push("skim");
-    if (t > 48) bag.push("halb");
-    if (t > 90) bag.push("halb", "foot");
-    return bag[(Math.random() * bag.length) | 0];
-  }
-
-  function hasScroll() {
-    for (const o of orbs) if (o.alive && o.kind === "scroll") return true;
-    return false;
-  }
-
-  function spawnOrb(x, y, value, kind) {
-    const scroll = kind === "scroll";
-    let alive = 0;
-    for (const o of orbs) if (o.alive) alive++;
-    if (alive > 90 && !scroll) {
-      addXp(value);
-      return;
-    }
-    const o = acquire(orbs, blankOrb);
-    o.alive = true;
-    o.kind = scroll ? "scroll" : "xp";
-    o.x = x + rand(-6, 6);
-    o.y = y + rand(-6, 6);
-    o.vx = rand(-30, 30);
-    o.vy = rand(-50, -10);
-    o.value = value;
-    o.pull = 0;
-    o.magnet = false;
-  }
-
-  function killEnemy(e) {
-    if (!e.alive) return;
-    e.alive = false;
-    state.kills += 1;
-    burst(e.x, e.y, e.kind === "boss" ? "#c5332a" : "#1a120c", e.kind === "boss" ? 22 : 7, 90);
-    const gems = e.kind === "boss" ? 8 : e.xp > 1 ? 2 : 1;
-    const each = Math.max(1, Math.round(e.xp / gems));
-    for (let i = 0; i < gems; i++) spawnOrb(e.x, e.y, each);
-    if (e.elite && state.scrollCd <= 0 && !hasScroll() && state.mode === "playing") {
-      spawnOrb(e.x, e.y, 0, "scroll");
-      floatText(e.x, e.y - e.r - 8, "史卷", "#8d5a12");
-    }
-    if (e.kind === "boss") {
-      state.bossDead = true;
-      state.winQueued = meta().id === "chibi" ? "zhangyun" : "yanliang";
-      addXp(Math.max(12, e.xp));
-      if (state.mode === "playing") beginVictory(state.winQueued);
-    }
-  }
-
-  function hurt(amount, src) {
-    if (state.mode !== "playing") return;
-    if (player.iframe > 0) return;
-    const d = derived();
-    const dealt = Math.max(1, Math.round(amount * d.guard));
-    player.hp -= dealt;
-    player.iframe = 0.62;
-    state.shake = Math.min(7, state.shake + (src && src.kind === "boss" ? 5 : 3));
-    if (src) {
-      state.lastHitEn = src.en || "the vanguard";
-      state.lastHitZh = src.zh || "袁军";
-    }
-    sfx.hurt();
-    burst(player.x, player.y, "#c5332a", 6, 70);
-    floatText(player.x, player.y - 20, `-${dealt}`, "#8d1e18");
-    if (player.hp <= 0) {
-      player.hp = 0;
-      beginDefeat();
-    }
-  }
-
-  function addXp(n) {
-    state.xp += n;
-    const need = xpNeeded(state.level);
-    if (state.xp >= need && state.mode === "playing") {
-      state.xp -= need;
-      state.level += 1;
-      state.mode = "levelup";
-      state.choices = rollChoices();
-      input.touch = false;
-      sfx.level();
-      emit("levelup");
-    }
-  }
-
-  function rollChoices() {
-    const pool = [];
-    if (state.weapon < 6) pool.push({ kind: "weapon", id: "weapon", weight: 5 });
-    for (const up of UPGRADES) {
-      if (stats[up.id] < up.max) pool.push({ kind: "stat", id: up.id, weight: up.weight, def: up });
-    }
-    pool.push({ kind: "mend", id: "mend", weight: 1.2, def: MEND });
-    const picks = [];
-    const bag = pool.slice();
-    while (picks.length < 3 && bag.length) {
-      let total = 0;
-      for (const item of bag) total += item.weight;
-      let r = Math.random() * total;
-      let index = bag.length - 1;
-      for (let i = 0; i < bag.length; i++) {
-        r -= bag[i].weight;
-        if (r <= 0) {
-          index = i;
-          break;
-        }
-      }
-      picks.push(describeChoice(bag.splice(index, 1)[0]));
-    }
-    return picks;
-  }
-
-  function describeChoice(item) {
-    if (item.kind === "weapon") {
-      const next = weapons()[state.weapon + 1];
-      return {
-        kind: "weapon",
-        id: "weapon",
-        seal: next.seal,
-        en: next.en,
-        zh: next.zh,
-        py: next.py,
-        entry: next.entry || (state.hero === "zhuge" ? "feather-fan" : "weapon"),
-        blurbEn: next.blurbEn,
-        blurbZh: next.blurbZh,
-        rank: `${state.weapon + 1}/6`,
-        tagEn: next.tagEn || "Blade",
-        tagZh: next.tagZh || "青龙偃月刀",
-      };
-    }
-    const def = item.def;
-    const rank = item.kind === "stat" ? `${stats[def.id] + 1}/${def.max}` : "—";
-    let entry = def.entry;
-    if (state.hero === "zhuge") {
-      if (def.id === "might" || def.id === "speed" || def.id === "vitality") entry = "zhuge-liang";
-      if (def.id === "haste" || def.id === "mend") entry = "chibi";
-      if (def.id === "pickup") entry = "feather-fan";
-      if (def.id === "guard") entry = "chain-guard";
-    }
-    return {
-      kind: item.kind,
-      id: def.id,
-      seal: def.seal,
-      en: def.en,
-      zh: def.zh,
-      py: def.py,
-      entry,
-      blurbEn: def.blurbEn,
-      blurbZh: def.blurbZh,
-      rank,
-      tagEn: item.kind === "mend" ? "Recover" : "Passive",
-      tagZh: item.kind === "mend" ? "回复" : "被动",
-    };
-  }
-
-  function applyChoice(choice) {
-    const d = derived();
-    if (choice.kind === "weapon") {
-      state.weapon = Math.min(6, state.weapon + 1);
-      return;
-    }
-    if (choice.kind === "mend") {
-      player.hp = Math.min(d.maxHp, player.hp + d.maxHp * 0.35);
-      return;
-    }
-    stats[choice.id] += 1;
-    const after = derived();
-    player.maxHp = after.maxHp;
-    if (choice.id === "vitality") player.hp = Math.min(after.maxHp, player.hp + 22);
-    else player.hp = Math.min(player.hp, after.maxHp);
-  }
-
-  function choose(index) {
-    if (state.mode !== "levelup") return;
-    const choice = state.choices[index];
-    if (!choice) return;
-    applyChoice(choice);
+  function startRun(stageId) {
+    let stage = stageId;
+    if (stage !== "baima" && stage !== "chibi") stage = heroMeta().stage;
+    if (stage === "chibi") state.hero = "zhuge";
+    if (stage === "baima") state.hero = "guan";
+    resetRun(stage);
     state.mode = "playing";
-    addXp(0);
-    if (state.mode === "playing" && state.winQueued) beginVictory(state.winQueued);
-    if (state.mode === "playing") emit("resume");
+    syncMusic();
+    emit("start");
   }
 
-  function fire(origin) {
-    const w = weapons()[state.weapon];
-    if (state.hero === "zhuge") {
-      fireFan(w);
-      return;
-    }
-    const s = acquire(slashes, blankSlash);
-    s.alive = true;
-    s.x = player.x;
-    s.y = player.y;
-    s.ang = player.aim;
-    s.arc = w.arc;
-    s.r = w.radius;
-    s.life = s.max = w.whirl ? 0.24 : 0.18;
-    s.damage = w.damage;
-    s.follow = !!w.whirl;
-    s.color = w.color;
-    s.inner = w.inner;
-    s.width = w.width;
-    s.trail = !!w.trail;
-    s.mark = ++markSerial;
-    state.slashCount += 1;
-    state.lastArc = w.arc;
-    player.swing = 0.2;
-    sfx.swing();
-    if (origin && w.flame) spawnFlame(w);
-    if (origin && w.waves > 1) pending.push({ t: 0.12 });
+  function showTitle() {
+    state.mode = "title";
+    state.held = false;
+    syncMusic();
+    emit("title");
   }
 
-  function primeFlame(f) {
-    f.alive = true;
-    f.style = "flame";
-    f.chain = 0;
-    f.ember = -1;
-    f.gale = false;
-    f.linked = false;
-    return f;
+  function saveBest() {
+    const save = loadSave();
+    save.bestTime = Math.max(save.bestTime || 0, state.time);
+    save.bestKills = Math.max(save.bestKills || 0, state.kills);
+    save.bestLevel = Math.max(save.bestLevel || 0, state.level);
+    save.muted = muted;
+    writeSave(save);
   }
 
-  function spawnFlame(w) {
-    const f = primeFlame(acquire(flames, blankFlame));
-    f.x = player.x + Math.cos(player.aim) * 28;
-    f.y = player.y + Math.sin(player.aim) * 28;
-    f.ang = player.aim;
-    f.speed = 340;
-    f.life = 0.72;
-    f.r = 16;
-    f.damage = w.flameDamage || 16;
-    f.mark = ++markSerial;
-    state.flameCount += 1;
-  }
-
-  function spawnGust(ang, w, child, ox, oy) {
-    const f = primeFlame(acquire(flames, blankFlame));
-    const originX = ox == null ? player.x : ox;
-    const originY = oy == null ? player.y : oy;
-    f.style = "gust";
-    f.x = originX + Math.cos(ang) * (child ? 36 : 22);
-    f.y = originY + Math.sin(ang) * (child ? 36 : 22);
-    f.ang = ang;
-    f.speed = w.speed || 280;
-    f.life = child ? 0.42 : w.life || 0.72;
-    f.r = child ? Math.max(12, (w.radius || 14) * 0.75) : w.radius || 14;
-    f.damage = child ? w.damage * 0.7 : w.damage;
-    f.mark = ++markSerial;
-    f.chain = !child && w.chain ? 1 : 0;
-    f.ember = !child && w.ember ? 0.02 : -1;
-    f.gale = !!(w.gale && !child);
-    state.flameCount += 1;
-  }
-
-  function spawnEmber(x, y, dmg) {
-    const f = primeFlame(acquire(flames, blankFlame));
-    f.style = "ember";
-    f.x = x;
-    f.y = y;
-    f.ang = 0;
-    f.speed = 0;
-    f.life = 0.42;
-    f.r = 13;
-    f.damage = dmg;
-    f.mark = ++markSerial;
-  }
-
-  function fireFan(w) {
-    const n = w.volley || 1;
-    const spread = w.spread || 0;
-    for (let i = 0; i < n; i++) {
-      const t = n === 1 ? 0 : i / (n - 1) - 0.5;
-      spawnGust(player.aim + t * spread, w, false);
-    }
-    state.gustCount += 1;
-    state.lastArc = spread || w.radius;
-    player.swing = 0.2;
-    sfx.gust();
-  }
-
-  function nearestOther(from, maxDist) {
-    let best = null;
-    let bestD = maxDist * maxDist;
-    for (const e of enemies) {
-      if (!e.alive || e === from) continue;
-      const dx = e.x - from.x;
-      const dy = e.y - from.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < bestD) {
-        bestD = d2;
-        best = e;
-      }
-    }
-    return best;
-  }
-
-  function damageEnemy(e, amount, ang) {
-    const dmg = Math.max(1, Math.round(amount * derived().damageMul * (e.armor || 1)));
-    e.hp -= dmg;
-    e.flash = 0.08;
-    state.damageDealt += dmg;
-    const kb = (e.kind === "halb" ? 8 : e.kind === "boss" ? 4 : 16);
-    e.x += Math.cos(ang) * kb;
-    e.y += Math.sin(ang) * kb;
-    sfx.hit();
-    burst(e.x, e.y, "#c5332a", 3, 50);
-    if (e.hp <= 0) killEnemy(e);
-    else if (e.kind === "boss" || dmg >= 18) floatText(e.x, e.y - e.r, String(dmg), "#6e1d16");
-  }
-
-  function nearest(maxDist) {
-    let best = null;
-    let bestD = maxDist * maxDist;
-    for (const e of enemies) {
-      if (!e.alive) continue;
-      const dx = e.x - player.x;
-      const dy = e.y - player.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < bestD) {
-        bestD = d2;
-        best = e;
-      }
-    }
-    return best;
-  }
-
-  function updatePlaying(dt) {
-    state.time += dt;
-    state.xpChainT -= dt;
-    if (state.xpChainT <= 0) state.xpChain = 0;
-
-    if (state.scrollCd > 0) state.scrollCd -= dt;
-
-    const stage = meta();
-    if (!state.toastsAt.heavy && state.time >= 48) {
-      state.toastsAt.heavy = true;
-      state.notice = stage.toastHeavy;
-      emit("toast");
-    }
-    if (!state.toastsAt.sixty && state.time >= 60) {
-      state.toastsAt.sixty = true;
-      state.notice = stage.toastThick;
-      emit("toast");
-    }
-
-    if (!state.bossSpawned && state.time >= BOSS_AT) {
-      openMilestone();
-      return;
-    }
-    if (state.time >= HOLD_AT && !state.bossDead && !state.winQueued) {
-      state.winQueued = "hold";
-      if (state.mode === "playing") beginVictory("hold");
-      return;
-    }
-
-    const d = derived();
-    let mx = input.kx;
-    let my = input.ky;
-    if (input.touch) {
-      mx = input.tx;
-      my = input.ty;
-    }
-    const mag = Math.hypot(mx, my);
-    if (mag > 1) {
-      mx /= mag;
-      my /= mag;
-    }
-    player.x = clamp(player.x + mx * d.speed * dt, 36, WORLD - 36);
-    player.y = clamp(player.y + my * d.speed * dt, 36, WORLD - 36);
-    if (mag > 0.2) player.face = Math.atan2(my, mx);
-    const target = nearest(480);
-    player.aim = target ? Math.atan2(target.y - player.y, target.x - player.x) : player.face;
-
-    if (player.swing > 0) player.swing -= dt;
-    if (player.iframe > 0) player.iframe -= dt;
-    player.atk -= dt;
-    if (player.atk <= 0) {
-      fire(true);
-      player.atk = d.interval;
-    }
-    for (let i = pending.length - 1; i >= 0; i--) {
-      pending[i].t -= dt;
-      if (pending[i].t <= 0) {
-        pending.splice(i, 1);
-        fire(false);
-      }
-    }
-
-    updateEnemies(dt, d);
-    updateShots(dt);
-    updateSlashes(dt);
-    updateFlames(dt);
-    updateOrbs(dt, d);
-    updateBits(dt);
-    updateTexts(dt);
-    separate();
-    spawnWave(dt);
-    state.shake = Math.max(0, state.shake - dt * 8);
-    if (player.hp <= 0 && state.mode === "playing") beginDefeat();
-  }
-
-  function updateEnemies(dt, d) {
-    for (const e of enemies) {
-      if (!e.alive) continue;
-      e.flash = Math.max(0, e.flash - dt);
-      e.touchCd -= dt;
-      const dx = player.x - e.x;
-      const dy = player.y - e.y;
-      const dist = Math.hypot(dx, dy) || 0.001;
-      let tx = player.x;
-      let ty = player.y;
-      let spd = e.speed;
-      if (e.shotEvery) {
-        if (dist < 92) {
-          const side = Math.atan2(dy, dx) + Math.PI / 2;
-          tx = player.x + Math.cos(side) * 110;
-          ty = player.y + Math.sin(side) * 110;
-        }
-        e.shotCd -= dt;
-        if (e.shotCd <= 0 && dist < e.shotRange + 20 && dist > 48) {
-          e.shotCd = e.shotEvery;
-          const shot = acquire(shots, blankShot);
-          shot.alive = true;
-          shot.x = e.x;
-          shot.y = e.y;
-          shot.ang = Math.atan2(dy, dx);
-          shot.speed = 230;
-          shot.life = 1.3;
-          shot.r = 4;
-          shot.dmg = 4;
-          shot.en = e.en;
-          shot.zh = e.zh;
-          shot.kind = e.kind;
-          shot.fire = e.look === "archer";
-        }
-      }
-      if (e.kind === "boss") {
-        e.tele -= dt;
-        e.charge -= dt;
-        if (e.tele <= 0 && e.charge <= 0) e.tele = 0.01;
-        if (e.tele > 0 && e.tele < 0.02) {
-          e.charge = 0.42;
-          e.tele = 2.8;
-        }
-        if (e.charge > 0) spd *= 2.35;
-      }
-      e.x += (Math.cos(Math.atan2(ty - e.y, tx - e.x)) * spd * dt);
-      e.y += (Math.sin(Math.atan2(ty - e.y, tx - e.x)) * spd * dt);
-      e.x = clamp(e.x, 30, WORLD - 30);
-      e.y = clamp(e.y, 30, WORLD - 30);
-      if (dist < e.r + player.r + 2 && e.touchCd <= 0) {
-        e.touchCd = e.kind === "boss" ? 0.55 : 0.8;
-        hurt(e.dmg, e);
-        if (state.mode !== "playing") return;
-      }
-    }
-  }
-
-  function updateShots(dt) {
-    for (const s of shots) {
-      if (!s.alive) continue;
-      s.x += Math.cos(s.ang) * s.speed * dt;
-      s.y += Math.sin(s.ang) * s.speed * dt;
-      s.life -= dt;
-      const dx = s.x - player.x;
-      const dy = s.y - player.y;
-      if (dx * dx + dy * dy < (s.r + player.r) * (s.r + player.r)) {
-        s.alive = false;
-        hurt(s.dmg, s);
-        continue;
-      }
-      if (s.life <= 0 || s.x < 0 || s.y < 0 || s.x > WORLD || s.y > WORLD) s.alive = false;
-    }
-  }
-
-  function updateSlashes(dt) {
-    const dmgMul = 1;
-    for (const s of slashes) {
-      if (!s.alive) continue;
-      if (s.follow) {
-        s.x = player.x;
-        s.y = player.y;
-      }
-      s.life -= dt;
-      if (s.life <= 0) {
-        s.alive = false;
-        continue;
-      }
-      for (const e of enemies) {
-        if (!e.alive || e.hitBy === s.mark) continue;
-        const dx = e.x - s.x;
-        const dy = e.y - s.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > s.r + e.r) continue;
-        if (s.arc < TAU - 0.05) {
-          let diff = Math.atan2(dy, dx) - s.ang;
-          while (diff > Math.PI) diff -= TAU;
-          while (diff < -Math.PI) diff += TAU;
-          if (Math.abs(diff) > s.arc * 0.5 + 0.2) continue;
-        }
-        e.hitBy = s.mark;
-        damageEnemy(e, s.damage * dmgMul, Math.atan2(dy, dx));
-      }
-    }
-  }
-
-  function updateFlames(dt) {
-    for (const f of flames) {
-      if (!f.alive) continue;
-      if (f.style !== "ember") {
-        f.x += Math.cos(f.ang) * f.speed * dt;
-        f.y += Math.sin(f.ang) * f.speed * dt;
-      }
-      if (typeof f.ember === "number" && f.ember > -0.5) {
-        f.ember -= dt;
-        if (f.ember <= 0) {
-          f.ember = 0.12;
-          spawnEmber(f.x, f.y, f.damage * 0.4);
-        }
-      }
-      f.life -= dt;
-      if (f.life <= 0) {
-        f.alive = false;
-        continue;
-      }
-      for (const e of enemies) {
-        if (!e.alive || e.flameBy === f.mark) continue;
-        const dx = e.x - f.x;
-        const dy = e.y - f.y;
-        if (dx * dx + dy * dy > (f.r + e.r) * (f.r + e.r)) continue;
-        e.flameBy = f.mark;
-        damageEnemy(e, f.damage, f.ang || Math.atan2(dy, dx));
-        burst(f.x, f.y, f.style === "gust" ? (f.gale ? "#c5332a" : "#d7efe4") : "#f0d48a", 2, 40);
-        if (f.chain && !f.linked) {
-          f.linked = true;
-          const next = nearestOther(e, 220);
-          if (next) {
-            const ang = Math.atan2(next.y - e.y, next.x - e.x);
-            spawnGust(ang, { damage: f.damage, radius: f.r, speed: f.speed, life: 0.42 }, true, e.x, e.y);
-          }
-        }
-      }
-    }
-  }
-
-  function updateOrbs(dt, d) {
-    for (const o of orbs) {
-      if (!o.alive) continue;
-      const dx = player.x - o.x;
-      const dy = player.y - o.y;
-      const dist = Math.hypot(dx, dy) || 0.001;
-      if (o.kind === "scroll") {
-        if (state.mode !== "playing") continue;
-        if (dist < d.pickup) o.magnet = true;
-        if (o.magnet) {
-          o.pull = Math.min(760, o.pull + 1400 * dt);
-          o.x += (dx / dist) * o.pull * dt;
-          o.y += (dy / dist) * o.pull * dt;
-        } else {
-          o.vx *= 0.9;
-          o.vy *= 0.9;
-          o.x += o.vx * dt;
-          o.y += o.vy * dt;
-        }
-        if (dist < player.r + 16) {
-          o.alive = false;
-          openScroll();
-          return;
-        }
-        continue;
-      }
-      o.vx *= 0.9;
-      o.vy *= 0.9;
-      if (dist < d.pickup) o.magnet = true;
-      if (o.magnet) {
-        o.pull = Math.min(760, o.pull + 1400 * dt);
-        o.x += (dx / dist) * o.pull * dt;
-        o.y += (dy / dist) * o.pull * dt;
-      } else {
-        o.x += o.vx * dt;
-        o.y += o.vy * dt;
-      }
-      if (dist < player.r + 10) {
-        o.alive = false;
-        state.xpChain += 1;
-        state.xpChainT = 1.15;
-        sfx.xp(state.xpChain);
-        addXp(o.value);
-        if (state.mode !== "playing") return;
-      }
-    }
-  }
-
-  function updateBits(dt) {
-    for (const b of bits) {
-      if (!b.alive) continue;
-      b.life -= dt;
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.vx *= 0.96;
-      b.vy *= 0.96;
-      if (b.life <= 0) b.alive = false;
-    }
-  }
-
-  function updateTexts(dt) {
-    for (const t of texts) {
-      if (!t.alive) continue;
-      t.life -= dt;
-      t.y += t.vy * dt;
-      if (t.life <= 0) t.alive = false;
-    }
-  }
-
-  function separate() {
-    for (let i = 0; i < enemies.length; i++) {
-      const a = enemies[i];
-      if (!a.alive) continue;
-      for (let j = i + 1; j < enemies.length; j++) {
-        const b = enemies[j];
-        if (!b.alive) continue;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const min = a.r + b.r;
-        if (Math.abs(dx) > min || Math.abs(dy) > min) continue;
-        const d2 = dx * dx + dy * dy;
-        if (d2 <= 0 || d2 >= min * min) continue;
-        const dist = Math.sqrt(d2);
-        const push = (min - dist) * 0.5;
-        const ux = dx / dist;
-        const uy = dy / dist;
-        a.x -= ux * push;
-        a.y -= uy * push;
-        b.x += ux * push;
-        b.y += uy * push;
-      }
-    }
-  }
-
-  let spawnAcc = 0;
-  function spawnWave(dt) {
-    const rate = Math.min(2.15, 0.22 + state.time * 0.012) * (state.boss && state.boss.alive ? 0.72 : 1);
-    spawnAcc += dt * rate;
-    let guard = 0;
-    while (spawnAcc >= 1 && guard < 3) {
-      spawnAcc -= 1;
-      guard++;
-      const p = spawnPos();
-      spawnEnemy(pickKind(), p.x, p.y);
-    }
-  }
-
-  function openMilestone() {
-    const ang = player.aim;
-    const dist = Math.max(viewW, viewH) * 0.42 + 70;
-    const x = clamp(player.x + Math.cos(ang) * dist, 80, WORLD - 80);
-    const y = clamp(player.y + Math.sin(ang) * dist, 80, WORLD - 80);
-    spawnEnemy("boss", x, y);
-    state.bossSpawned = true;
-    state.mode = "milestone";
-    sfx.milestone();
-    emit("milestone");
-  }
-
-  function beginVictory(kind) {
-    if (state.mode === "victory" || state.mode === "gameover") return;
-    state.victoryKind = kind;
-    state.winQueued = null;
+  function beginVictory() {
+    if (state.mode === "victory") return;
     state.mode = "victory";
-    input.touch = false;
+    syncMusic();
     sfx.victory();
     saveBest();
     emit("victory");
   }
 
-  function beginDefeat() {
-    if (state.mode === "gameover" || state.mode === "victory") return;
-    state.mode = "gameover";
-    input.touch = false;
-    sfx.defeat();
-    saveBest();
-    emit("gameover");
-  }
-
-  function objective() {
-    const stage = meta();
-    if (state.bossDead) return { en: stage.doneEn, zh: stage.doneZh };
-    if (!state.bossSpawned) {
-      const left = Math.max(0, BOSS_AT - state.time);
-      return { en: `${stage.objectiveWait} ${formatTime(left)}`, zh: `${stage.bossZh} ${formatTime(left)}` };
+  function addXp(n) {
+    if (n <= 0) return;
+    state.xp += n;
+    let guard = 0;
+    while (state.xp >= xpNeeded(state.level) && guard++ < 8) {
+      state.xp -= xpNeeded(state.level);
+      state.level += 1;
+      state.levelUps += 1;
     }
-    return { en: stage.objectiveFightEn, zh: stage.objectiveFightZh };
+    if (state.levelUps > 0 && state.mode === "playing") openLevel();
   }
 
-  function nextQuestion() {
-    const unused = TRIVIA.filter((q) => !state.asked.includes(q.id));
-    const bag = unused.length ? unused : TRIVIA;
-    const q = bag[(Math.random() * bag.length) | 0];
-    if (!state.asked.includes(q.id)) state.asked.push(q.id);
-    return q;
+  function ownsFamily(id) {
+    return state.weapons.some((w) => w.id === id || WEAPONS[w.id].from === id);
   }
 
-  function openScroll() {
-    if (state.mode !== "playing") return;
-    state.question = nextQuestion();
-    state.scrollGraded = false;
-    state.scrollCorrect = false;
-    state.scrollPick = -1;
-    state.scrollReward = "";
-    state.mode = "scroll";
-    input.touch = false;
-    sfx.gust();
-    emit("scroll");
-  }
-
-  function gradeScroll(index) {
-    if (state.mode !== "scroll" || state.scrollGraded) return;
-    const q = state.question;
-    if (!q) return;
-    state.scrollGraded = true;
-    state.scrollPick = index;
-    state.scrollCorrect = index === q.answer;
-    const d = derived();
-    if (state.scrollCorrect) {
-      if (state.weapon < 6) {
-        state.weapon += 1;
-        state.scrollReward = "rank";
-      } else if (stats.might < 5) {
-        stats.might += 1;
-        player.hp = Math.min(d.maxHp, player.hp + d.maxHp * 0.4);
-        state.scrollReward = "might";
-      } else {
-        player.hp = Math.min(d.maxHp, player.hp + d.maxHp * 0.4);
-        state.scrollReward = "heal";
+  function rollChoices() {
+    const evos = [];
+    const rest = [];
+    for (const w of state.weapons) {
+      const def = WEAPONS[w.id];
+      if (!def || def.evolved) continue;
+      if (w.level >= def.max && pass(def.evolveWith) >= 1) evos.push({ kind: "evolve", id: w.id, w: 20 });
+      else if (w.level < def.max) rest.push({ kind: "upgrade", id: w.id, w: 6 });
+    }
+    if (state.weapons.length < MAX_WEAPONS) {
+      for (const id of OFFER) {
+        if (!ownsFamily(id)) rest.push({ kind: "weapon", id, w: 4 });
       }
-      sfx.level();
-    } else {
-      const heal = Math.max(8, Math.round(d.maxHp * 0.18));
-      player.hp = Math.min(d.maxHp, player.hp + heal);
-      state.xp += 2;
-      state.scrollReward = "consolation";
-      sfx.xp(1);
     }
-    emit("scroll");
+    const owned = Object.keys(state.passives).filter((id) => state.passives[id] > 0).length;
+    for (const id of Object.keys(PASSIVES)) {
+      const lv = pass(id);
+      if (lv >= PASSIVES[id].max) continue;
+      if (lv === 0 && owned >= MAX_PASSIVES) continue;
+      rest.push({ kind: "passive", id, w: 4 });
+    }
+    rest.push({ kind: "heal", id: "heal", w: 2 });
+    const out = [];
+    for (const evo of evos) {
+      if (out.length >= 3) break;
+      out.push(evo);
+    }
+    const bag = rest.slice();
+    while (out.length < 3 && bag.length) {
+      const total = bag.reduce((sum, item) => sum + item.w, 0);
+      let r = Math.random() * total;
+      let idx = 0;
+      for (let i = 0; i < bag.length; i++) {
+        r -= bag[i].w;
+        if (r <= 0) {
+          idx = i;
+          break;
+        }
+      }
+      out.push(bag.splice(idx, 1)[0]);
+    }
+    return out;
   }
 
-  function closeScroll() {
-    if (state.mode !== "scroll") return;
-    state.scrollCd = 22;
-    state.question = null;
-    state.scrollGraded = false;
+  function present(choice) {
+    if (choice.kind === "evolve") {
+      const next = WEAPONS[WEAPONS[choice.id].evolvesTo];
+      return { kind: "evolve", id: choice.id, kicker: "Evolution", name: next.name, desc: next.blurb };
+    }
+    if (choice.kind === "upgrade") {
+      const w = state.weapons.find((item) => item.id === choice.id);
+      const def = WEAPONS[choice.id];
+      const lv = (w ? w.level : 1) + 1;
+      return { kind: "upgrade", id: choice.id, kicker: `Level ${lv}`, name: def.name, desc: def.blurb };
+    }
+    if (choice.kind === "weapon") {
+      const def = WEAPONS[choice.id];
+      return { kind: "weapon", id: choice.id, kicker: "New weapon", name: def.name, desc: def.blurb };
+    }
+    if (choice.kind === "passive") {
+      const def = PASSIVES[choice.id];
+      return {
+        kind: "passive",
+        id: choice.id,
+        kicker: `Power-up ${pass(choice.id) + 1}`,
+        name: def.name,
+        desc: def.blurb,
+      };
+    }
+    return { kind: "heal", id: "heal", kicker: "Recover", name: "Field Mend", desc: "Restore about 30% of your health." };
+  }
+
+  function openLevel() {
+    if (state.levelUps <= 0) return;
+    state.levelUps -= 1;
+    state.choices = rollChoices();
+    state.mode = "levelup";
+    syncMusic();
+    sfx.level();
+    emit("levelup");
+  }
+
+  function openChest() {
+    state.chestCd = 18;
+    state.choices = rollChoices();
+    state.mode = "chest";
+    syncMusic();
+    sfx.chest();
+    emit("chest");
+  }
+
+  function applyChoice(choice) {
+    if (!choice) return;
+    if (choice.kind === "evolve") {
+      const w = state.weapons.find((item) => item.id === choice.id);
+      if (w && WEAPONS[w.id] && !WEAPONS[w.id].evolved) {
+        w.id = WEAPONS[w.id].evolvesTo;
+        w.evolved = true;
+      }
+      sfx.evolve();
+      return;
+    }
+    if (choice.kind === "upgrade") {
+      const w = state.weapons.find((item) => item.id === choice.id);
+      const def = WEAPONS[choice.id];
+      if (w && def && w.level < def.max) w.level += 1;
+    } else if (choice.kind === "weapon") {
+      if (state.weapons.length < MAX_WEAPONS && !ownsFamily(choice.id)) {
+        state.weapons.push({ id: choice.id, level: 1, cd: 0.15, spin: Math.random() * 6, soundCd: 0.3, tick: 0 });
+      }
+    } else if (choice.kind === "passive") {
+      const def = PASSIVES[choice.id];
+      if (def && pass(choice.id) < def.max) {
+        const before = pass(choice.id);
+        if (before === 0 && Object.keys(state.passives).filter((id) => state.passives[id] > 0).length >= MAX_PASSIVES) {
+          sfx.ui();
+          return;
+        }
+        state.passives[choice.id] = before + 1;
+        if (choice.id === "vitality") state.hp += 22;
+      }
+    } else if (choice.kind === "heal") {
+      const maxHp = derived().maxHp;
+      state.hp = Math.min(maxHp, state.hp + maxHp * 0.3);
+    }
+    sfx.ui();
+  }
+
+  function choose(index) {
+    if (state.mode !== "levelup" && state.mode !== "chest") return;
+    const choice = state.choices[index];
+    if (!choice) return;
+    applyChoice(choice);
+    state.choices = [];
+    if (state.levelUps > 0) {
+      openLevel();
+      return;
+    }
+    if (state.winQueued) {
+      beginVictory();
+      return;
+    }
     state.mode = "playing";
-    addXp(0);
-    if (state.mode === "playing" && state.winQueued) beginVictory(state.winQueued);
-    if (state.mode === "playing") emit("resume");
+    syncMusic();
+    emit("resume");
   }
 
-  function fillView() {
-    const d = derived();
-    const w = weapons()[state.weapon];
-    const stage = meta();
-    const boss = state.boss && state.boss.alive ? state.boss : null;
-    return {
-      mode: state.mode,
-      hero: state.hero,
-      stage: state.stage,
-      x: player.x,
-      y: player.y,
-      hp: player.hp,
-      maxHp: d.maxHp,
-      xp: state.xp,
-      xpNeed: xpNeeded(state.level),
-      level: state.level,
-      kills: state.kills,
-      time: state.time,
-      timeLabel: formatTime(state.time),
-      weaponRank: state.weapon,
-      weaponEn: w.en,
-      weaponZh: w.zh,
-      weaponPy: w.py,
-      slashCount: state.slashCount,
-      flameCount: state.flameCount,
-      gustCount: state.gustCount,
-      lastArc: state.lastArc,
-      damageDealt: state.damageDealt,
-      bossAlive: !!boss,
-      bossHp: boss ? boss.hp : 0,
-      bossMax: boss ? boss.maxHp : 1,
-      bossZh: stage.bossZh,
-      bossEn: stage.bossEn,
-      bossPy: stage.bossPy,
-      bossEntry: stage.bossEntry,
-      milestoneZh: stage.milestoneZh,
-      milestoneEn: stage.milestoneEn,
-      place: stage.place,
-      placeEntry: stage.placeEntry,
-      placeLabel: stage.placeLabel,
-      battleSpeak: stage.battleSpeak,
-      victoryKillZh: stage.victoryKillZh,
-      victoryKillEn: stage.victoryKillEn,
-      victoryHoldZh: stage.victoryHoldZh,
-      victoryHoldEn: stage.victoryHoldEn,
-      muted: state.muted,
-      bestTime: state.best.bestTime,
-      bestKills: state.best.bestKills,
-      bestLevel: state.best.bestLevel,
-      bestTimeLabel: formatTime(state.best.bestTime),
-      choices: state.choices,
-      victoryKind: state.victoryKind,
-      lastHitEn: state.lastHitEn,
-      lastHitZh: state.lastHitZh,
-      objective: objective(),
-      notice: state.notice || null,
-      fps: state.fps,
-      frame: state.frame,
-      flame: !!w.flame,
-      whirl: !!w.whirl,
-      question: state.question,
-      scrollGraded: state.scrollGraded,
-      scrollCorrect: state.scrollCorrect,
-      scrollPick: state.scrollPick,
-      scrollReward: state.scrollReward,
-    };
-  }
-
-  function ensureTerrain() {
-    const id = state.stage === "chibi" ? "chibi" : "baima";
-    if (terrain && terrain._stage === id) return;
-    terrain = id === "chibi" ? buildChibi() : buildTerrain();
-    terrain._stage = id;
-  }
-
-  function buildChibi() {
-    const c = document.createElement("canvas");
-    c.width = Math.floor(WORLD * TSCALE);
-    c.height = Math.floor(WORLD * TSCALE);
-    const g = c.getContext("2d");
-    const rnd = mulberry32(208);
-    g.setTransform(TSCALE, 0, 0, TSCALE, 0, 0);
-    g.fillStyle = "#cbb892";
-    g.fillRect(0, 0, WORLD, WORLD);
-    for (let i = 0; i < 36; i++) {
-      g.fillStyle = i % 2 ? "rgba(70, 58, 36, 0.06)" : "rgba(255, 244, 220, 0.16)";
-      g.beginPath();
-      g.ellipse(rnd() * WORLD, rnd() * WORLD, 80 + rnd() * 220, 36 + rnd() * 90, rnd() * 3, 0, TAU);
-      g.fill();
-    }
-    const top = WORLD * 0.3;
-    const bot = WORLD * 0.48;
-    g.fillStyle = "#23485a";
-    g.fillRect(0, top, WORLD, bot - top);
-    g.fillStyle = "#1a3948";
-    for (let x = 0; x <= WORLD; x += 70) {
-      g.fillRect(x, top + 18 + Math.sin(x * 0.01) * 10, 46, bot - top - 36);
-    }
-    g.strokeStyle = "rgba(214, 232, 226, 0.35)";
-    g.lineWidth = 3;
-    for (let i = 0; i < 7; i++) {
-      const y = top + 30 + i * 28;
-      g.beginPath();
-      g.moveTo(0, y);
-      for (let x = 0; x <= WORLD; x += 48) g.lineTo(x, y + Math.sin(x * 0.02 + i) * 6);
-      g.stroke();
-    }
-    for (let i = 0; i < 6; i++) {
-      const sx = 700 + (i % 3) * 900;
-      const sy = 1260 + Math.floor(i / 3) * 150;
-      g.fillStyle = "#3a2a1c";
-      g.beginPath();
-      g.moveTo(sx - 70, sy);
-      g.lineTo(sx + 78, sy);
-      g.lineTo(sx + 48, sy + 28);
-      g.lineTo(sx - 48, sy + 28);
-      g.closePath();
-      g.fill();
-      g.strokeStyle = "#e2c56a";
-      g.lineWidth = 3;
-      g.beginPath();
-      g.moveTo(sx, sy);
-      g.lineTo(sx, sy - 54);
-      g.stroke();
-      g.fillStyle = i % 2 ? "#8d1e18" : "#1a120c";
-      g.beginPath();
-      g.moveTo(sx, sy - 50);
-      g.lineTo(sx + 28, sy - 34);
-      g.lineTo(sx, sy - 22);
-      g.fill();
-    }
-    g.strokeStyle = "rgba(36, 48, 28, 0.4)";
-    g.lineWidth = 2;
-    for (let i = 0; i < 50; i++) {
-      const rx = rnd() * WORLD;
-      const ry = bot + rnd() * 36;
-      g.beginPath();
-      g.moveTo(rx, ry);
-      g.quadraticCurveTo(rx + 8, ry - 16, rx + 1, ry - 30);
-      g.stroke();
-    }
-    g.fillStyle = "#1a120c";
-    g.font = `600 42px ${FONT}`;
-    g.textAlign = "center";
-    g.globalAlpha = 0.55;
-    g.fillText("长江", WORLD * 0.32, top + 90);
-    g.fillText("赤壁", WORLD * 0.62, bot + 70);
-    g.globalAlpha = 0.4;
-    g.font = `500 28px ${FONT}`;
-    g.fillText("乌林", WORLD * 0.22, top + 48);
-    g.fillText("曹军水寨", WORLD * 0.74, top + 150);
-    g.globalAlpha = 1;
-    g.font = `600 34px ${FONT}`;
-    g.fillStyle = "rgba(26,18,12,0.45)";
-    g.fillText("建安十三年 · 赤壁", WORLD * 0.5, WORLD * 0.9);
-    c._scale = TSCALE;
-    return c;
-  }
-
-  function buildTerrain() {
-    const c = document.createElement("canvas");
-    c.width = Math.floor(WORLD * TSCALE);
-    c.height = Math.floor(WORLD * TSCALE);
-    const g = c.getContext("2d");
-    const rnd = mulberry32(200);
-    g.setTransform(TSCALE, 0, 0, TSCALE, 0, 0);
-    g.fillStyle = "#e5d0aa";
-    g.fillRect(0, 0, WORLD, WORLD);
-    for (let i = 0; i < 48; i++) {
-      g.fillStyle = i % 2 ? "rgba(90,62,32,0.045)" : "rgba(255,248,230,0.18)";
-      g.beginPath();
-      g.ellipse(rnd() * WORLD, rnd() * WORLD, 70 + rnd() * 240, 40 + rnd() * 140, rnd() * 3, 0, TAU);
-      g.fill();
-    }
-    const riverY = WORLD * 0.34;
-    g.beginPath();
-    g.moveTo(0, riverY);
-    for (let x = 0; x <= WORLD; x += 40) {
-      g.lineTo(x, riverY + Math.sin(x * 0.01) * 26 + Math.sin(x * 0.003) * 18);
-    }
-    g.lineTo(WORLD, riverY + 150);
-    g.lineTo(0, riverY + 150);
-    g.closePath();
-    g.fillStyle = "#c6a56a";
-    g.fill();
-    g.beginPath();
-    g.moveTo(0, riverY + 28);
-    for (let x = 0; x <= WORLD; x += 40) {
-      g.lineTo(x, riverY + 36 + Math.sin(x * 0.01 + 1) * 18);
-    }
-    g.lineTo(WORLD, riverY + 118);
-    g.lineTo(0, riverY + 118);
-    g.closePath();
-    g.fillStyle = "rgba(92,68,36,0.28)";
-    g.fill();
-    // ford gap
-    g.fillStyle = "#ddc496";
-    g.fillRect(WORLD * 0.46, riverY + 10, WORLD * 0.1, 120);
-    g.fillStyle = "#1a120c";
-    g.font = `600 42px ${FONT}`;
-    g.textAlign = "center";
-    g.globalAlpha = 0.55;
-    g.fillText("黄河", WORLD * 0.28, riverY + 78);
-    g.fillText("白马津", WORLD * 0.51, riverY + 78);
-    g.globalAlpha = 0.35;
-    g.font = `500 28px ${FONT}`;
-    g.fillText("白马", WORLD * 0.62, riverY + 250);
-    g.fillText("通往延津", WORLD * 0.22, riverY + 280);
-    g.globalAlpha = 1;
-    // fields
-    g.strokeStyle = "rgba(48,32,18,0.16)";
-    g.lineWidth = 2;
-    for (let y = riverY + 180; y < WORLD - 80; y += 120) {
-      for (let x = 80; x < WORLD - 80; x += 150) {
-        g.strokeRect(x + (y % 240 === 0 ? 20 : 0), y, 110, 70);
-      }
-    }
-    // mountains north
-    g.fillStyle = "rgba(36,28,22,0.18)";
-    for (let i = 0; i < 9; i++) {
-      const mx = 180 + i * 360;
-      g.beginPath();
-      g.moveTo(mx - 160, riverY - 20);
-      g.lineTo(mx, riverY - 180 - rnd() * 80);
-      g.lineTo(mx + 170, riverY - 10);
-      g.fill();
-    }
-    // reeds
-    g.strokeStyle = "rgba(36,48,28,0.35)";
-    g.lineWidth = 2;
-    for (let i = 0; i < 40; i++) {
-      const rx = rnd() * WORLD;
-      const ry = riverY + 130 + rnd() * 40;
-      g.beginPath();
-      g.moveTo(rx, ry);
-      g.quadraticCurveTo(rx + 8, ry - 18, rx + 2, ry - 32);
-      g.stroke();
-    }
-    // roads
-    g.strokeStyle = "rgba(90,62,32,0.28)";
-    g.lineWidth = 10;
-    g.beginPath();
-    g.moveTo(WORLD * 0.5, WORLD * 0.95);
-    g.lineTo(WORLD * 0.51, riverY + 140);
-    g.stroke();
-    g.font = `600 34px ${FONT}`;
-    g.fillStyle = "rgba(26,18,12,0.4)";
-    g.fillText("建安五年 · 白马", WORLD * 0.5, WORLD * 0.9);
-    c._scale = TSCALE;
-    return c;
-  }
-
-  function resize() {
-    const rect = canvas.getBoundingClientRect();
-    viewW = Math.max(1, rect.width);
-    viewH = Math.max(1, rect.height);
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(viewW * dpr);
-    canvas.height = Math.round(viewH * dpr);
-  }
-
-  function onScreen(x, y, pad) {
-    return x > camX - pad && x < camX + viewW + pad && y > camY - pad && y < camY + viewH + pad;
-  }
-
-  function draw() {
-    ensureTerrain();
-    const shake = reduceMotion ? 0 : state.shake;
-    const sx = Math.sin(state.time * 40) * shake;
-    const sy = Math.cos(state.time * 33) * shake * 0.6;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = meta().ground;
-    ctx.fillRect(0, 0, viewW, viewH);
-    const scale = terrain._scale;
-    let srcX = camX * scale;
-    let srcY = camY * scale;
-    let srcW = viewW * scale;
-    let srcH = viewH * scale;
-    srcW = Math.min(srcW, terrain.width - Math.max(0, srcX));
-    srcH = Math.min(srcH, terrain.height - Math.max(0, srcY));
-    if (srcW > 1 && srcH > 1) {
-      ctx.drawImage(terrain, Math.max(0, srcX), Math.max(0, srcY), srcW, srcH, sx, sy, srcW / scale, srcH / scale);
-    }
-    ctx.save();
-    ctx.translate(-camX + sx, -camY + sy);
-
-    for (const o of orbs) if (o.alive && o.kind !== "scroll" && onScreen(o.x, o.y, 20)) drawOrb(o);
-    for (const s of slashes) if (s.alive) drawSlash(s);
-    for (const e of enemies) if (e.alive && onScreen(e.x, e.y, 40)) drawEnemy(e);
-    for (const o of orbs) if (o.alive && o.kind === "scroll" && onScreen(o.x, o.y, 24)) drawOrb(o);
-    for (const s of shots) if (s.alive && onScreen(s.x, s.y, 10)) drawShot(s);
-    for (const f of flames) if (f.alive) drawFlame(f);
-
-    const moving = Math.hypot(input.touch ? input.tx : input.kx, input.touch ? input.ty : input.ky) > 0.15;
-    const aim = state.mode === "title" ? Math.sin(state.idle * 0.45) * 0.7 - Math.PI / 2 : player.aim;
-    const px = state.mode === "title" ? WORLD * 0.5 : player.x;
-    const py = state.mode === "title" ? WORLD * 0.47 : player.y;
-    if (state.mode === "title" || onScreen(player.x, player.y, 40)) {
-      drawHero(px, py, aim, state.mode === "title" ? false : moving, player.swing, player.iframe);
-    }
-    for (const b of bits) if (b.alive && onScreen(b.x, b.y, 10)) drawBit(b);
-    for (const t of texts) if (t.alive) drawFloat(t);
-    ctx.restore();
-
-    if (player.hp / Math.max(1, derived().maxHp) < 0.35 && state.mode === "playing") {
-      const grd = ctx.createRadialGradient(viewW / 2, viewH / 2, viewH * 0.3, viewW / 2, viewH / 2, viewH * 0.72);
-      grd.addColorStop(0, "rgba(140,20,16,0)");
-      grd.addColorStop(1, "rgba(120,16,12,0.28)");
-      ctx.fillStyle = grd;
-      ctx.fillRect(0, 0, viewW, viewH);
-    }
-  }
-
-  function drawOrb(o) {
-    ctx.save();
-    ctx.translate(o.x, o.y);
-    if (o.kind === "scroll") {
-      ctx.fillStyle = "#f4e7cf";
-      ctx.fillRect(-9, -12, 18, 24);
-      ctx.strokeStyle = "#c5332a";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(-9, -12, 18, 24);
-      ctx.fillStyle = "#1a120c";
-      ctx.font = `700 12px ${FONT}`;
-      ctx.textAlign = "center";
-      ctx.fillText("史", 0, 4);
-      ctx.restore();
-      return;
-    }
-    ctx.fillStyle = "#1f8a68";
-    ctx.beginPath();
-    ctx.arc(0, 0, 5.5, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = "#f0d48a";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawSlash(s) {
-    const t = 1 - s.life / s.max;
-    const alpha = Math.sin(Math.min(1, t) * Math.PI);
-    ctx.save();
-    ctx.translate(s.x, s.y);
-    ctx.rotate(s.ang);
-    ctx.globalAlpha = Math.max(0, alpha);
-    ctx.strokeStyle = s.color;
-    ctx.lineWidth = s.width;
-    ctx.lineCap = "round";
-    const rad = s.r * (0.78 + 0.22 * t);
-    ctx.beginPath();
-    ctx.arc(0, 0, rad, -s.arc / 2, s.arc / 2);
-    ctx.stroke();
-    if (s.trail) {
-      ctx.globalAlpha *= 0.45;
-      ctx.beginPath();
-      ctx.arc(0, 0, rad * 0.78, -s.arc / 2, s.arc / 2);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = Math.max(0, alpha);
-    ctx.strokeStyle = s.inner;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, rad * 0.9, -s.arc / 2, s.arc / 2);
-    ctx.stroke();
-    if (s.arc > TAU - 0.05) {
-      ctx.beginPath();
-      ctx.arc(0, 0, rad * 0.55, 0, TAU);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  function drawFlame(f) {
-    if (f.style === "ember") {
-      ctx.save();
-      ctx.translate(f.x, f.y);
-      ctx.fillStyle = "#c5332a";
-      ctx.beginPath();
-      ctx.arc(0, 0, 5, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = "#f0d48a";
-      ctx.beginPath();
-      ctx.arc(0, 0, 2, 0, TAU);
-      ctx.fill();
-      ctx.restore();
-      return;
-    }
-    if (f.style === "gust") {
-      ctx.save();
-      ctx.translate(f.x, f.y);
-      ctx.rotate(f.ang);
-      ctx.strokeStyle = f.gale ? "#c5332a" : "#d7efe4";
-      ctx.fillStyle = f.gale ? "rgba(197,51,42,0.35)" : "rgba(215,239,228,0.45)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, f.r, -0.7, 0.7);
-      ctx.arc(0, 0, Math.max(4, f.r * 0.45), 0.7, -0.7, true);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    ctx.save();
-    ctx.translate(f.x, f.y);
-    ctx.rotate(f.ang);
-    ctx.fillStyle = "#c5332a";
-    ctx.beginPath();
-    ctx.moveTo(22, 0);
-    ctx.bezierCurveTo(8, -16, -16, -12, -28, -5);
-    ctx.bezierCurveTo(-12, 0, -16, 12, -28, 6);
-    ctx.bezierCurveTo(-8, 10, 8, 14, 22, 0);
-    ctx.fill();
-    ctx.fillStyle = "#f0d48a";
-    ctx.beginPath();
-    ctx.arc(6, 0, 3, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function drawShot(s) {
-    ctx.save();
-    ctx.translate(s.x, s.y);
-    ctx.rotate(s.ang);
-    ctx.strokeStyle = s.fire ? "#c5332a" : "#1a120c";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-7, 0);
-    ctx.lineTo(6, 0);
-    ctx.stroke();
-    if (s.fire) {
-      ctx.fillStyle = "#f0d48a";
-      ctx.beginPath();
-      ctx.arc(6, 0, 2, 0, TAU);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  function drawBit(b) {
-    ctx.globalAlpha = Math.max(0, b.life / b.max);
-    ctx.fillStyle = b.color;
-    ctx.fillRect(b.x, b.y, b.size, b.size);
-    ctx.globalAlpha = 1;
-  }
-
-  function drawFloat(t) {
-    ctx.globalAlpha = Math.max(0, t.life / t.max);
-    ctx.font = `700 13px ${FONT}`;
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = "#f4e7cf";
-    ctx.strokeText(t.text, t.x, t.y);
-    ctx.fillStyle = t.color;
-    ctx.fillText(t.text, t.x, t.y);
-    ctx.globalAlpha = 1;
-  }
-
-  function drawHero(x, y, aim, moving, swing, iframe) {
-    if (state.hero === "zhuge") {
-      drawZhuge(x, y, aim, moving, swing, iframe);
-      return;
-    }
-    const rank = state.weapon;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.fillStyle = "rgba(28,18,10,0.2)";
-    ctx.beginPath();
-    ctx.ellipse(0, 12, 18, 7, 0, 0, TAU);
-    ctx.fill();
-    const step = moving ? Math.sin(performance.now() / 70) * 3 : 0;
-    ctx.strokeStyle = "#2a1e18";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-8, 8);
-    ctx.lineTo(-11, 16 + step);
-    ctx.moveTo(8, 8);
-    ctx.lineTo(11, 16 - step);
-    ctx.moveTo(-7, 1);
-    ctx.lineTo(-12, -7 - step);
-    ctx.moveTo(7, 0);
-    ctx.lineTo(13, -8 + step);
-    ctx.stroke();
-    ctx.fillStyle = "#3a2c24";
-    ctx.beginPath();
-    ctx.ellipse(0, 4, 16, 8, 0, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "#4a382c";
-    ctx.beginPath();
-    ctx.ellipse(14, -1, 5, 3.4, 0.4, 0, TAU);
-    ctx.fill();
-    const blink = iframe > 0 && Math.sin(performance.now() / 35) > 0;
-    ctx.fillStyle = blink ? "#f4e7cf" : "#c5332a";
-    ctx.beginPath();
-    ctx.moveTo(0, -18);
-    ctx.lineTo(10, 2);
-    ctx.lineTo(0, 7);
-    ctx.lineTo(-10, 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "#f0d48a";
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.fillStyle = "#e6c2a0";
-    ctx.beginPath();
-    ctx.arc(0, -12, 5.2, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = "#1a120c";
-    ctx.lineWidth = 1.15;
-    ctx.beginPath();
-    ctx.moveTo(-2.2, -9);
-    ctx.lineTo(-3.2, -3);
-    ctx.moveTo(0, -8);
-    ctx.lineTo(0, -1);
-    ctx.moveTo(2.2, -9);
-    ctx.lineTo(3.2, -3);
-    ctx.stroke();
-    ctx.strokeStyle = "#1b735c";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, -17);
-    ctx.lineTo(1, -23);
-    ctx.stroke();
-    ctx.save();
-    ctx.rotate(aim);
-    const sweep = swing > 0 ? (swing / 0.2 - 0.5) * (rank >= 5 ? 0.2 : 0.9) : 0;
-    ctx.rotate(sweep);
-    ctx.strokeStyle = rank >= 6 ? "#c5332a" : "#e2c56a";
-    ctx.lineWidth = rank >= 2 ? 4 : 3;
-    ctx.beginPath();
-    ctx.moveTo(8, 0);
-    ctx.lineTo(26 + rank, 0);
-    ctx.stroke();
-    ctx.fillStyle = rank >= 6 ? "#c5332a" : rank >= 5 ? "#1f8a68" : "#146b56";
-    ctx.beginPath();
-    const reach = 22 + rank * 1.6;
-    ctx.moveTo(reach, 0);
-    ctx.quadraticCurveTo(reach + 16, -8 - rank, reach + 6, -16 - rank);
-    ctx.quadraticCurveTo(reach + 10, -4, reach + 2, -1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "#f0d48a";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    if (rank >= 6) {
-      ctx.fillStyle = "#f0d48a";
-      ctx.beginPath();
-      ctx.arc(reach + 4, -8, 1.6, 0, TAU);
-      ctx.fill();
-    }
-    ctx.restore();
-    ctx.restore();
-  }
-
-  function drawZhuge(x, y, aim, moving, swing, iframe) {
-    const rank = state.weapon;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.fillStyle = "rgba(28,18,10,0.2)";
-    ctx.beginPath();
-    ctx.ellipse(0, 14, 14, 6, 0, 0, TAU);
-    ctx.fill();
-    const step = moving ? Math.sin(performance.now() / 80) * 2 : 0;
-    ctx.strokeStyle = "#2a1e18";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-6, 8);
-    ctx.lineTo(-8, 16 + step);
-    ctx.moveTo(6, 8);
-    ctx.lineTo(8, 16 - step);
-    ctx.stroke();
-    ctx.fillStyle = "#f4e7cf";
-    ctx.beginPath();
-    ctx.moveTo(0, -16);
-    ctx.lineTo(12, 10);
-    ctx.lineTo(-12, 10);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "#1f8a68";
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    const blink = iframe > 0 && Math.sin(performance.now() / 35) > 0;
-    ctx.fillStyle = blink ? "#f4e7cf" : "#1a120c";
-    ctx.fillRect(-8, -22, 16, 5);
-    ctx.fillStyle = "#e6c2a0";
-    ctx.beginPath();
-    ctx.arc(0, -12, 5, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "#1a120c";
-    ctx.fillRect(-7, -20, 14, 3);
-    ctx.save();
-    ctx.rotate(aim);
-    const sweep = swing > 0 ? (swing / 0.2 - 0.5) * 0.5 : 0;
-    ctx.rotate(sweep);
-    ctx.strokeStyle = rank >= 6 ? "#c5332a" : "#d7efe4";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(8, 0);
-    ctx.lineTo(16 + rank, 0);
-    ctx.stroke();
-    ctx.fillStyle = rank >= 3 ? "#c5332a" : "#f7efd4";
-    ctx.beginPath();
-    ctx.moveTo(16, -2);
-    ctx.quadraticCurveTo(28 + rank, -10, 22, 0);
-    ctx.quadraticCurveTo(28 + rank, 10, 16, 2);
-    ctx.fill();
-    ctx.strokeStyle = "#1a120c";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.restore();
-    ctx.restore();
-  }
-
-  function drawEnemy(e) {
-    ctx.save();
-    ctx.translate(e.x, e.y);
-    ctx.fillStyle = "rgba(28,18,10,0.18)";
-    ctx.beginPath();
-    ctx.ellipse(0, e.r * 0.45, e.r * 0.9, e.r * 0.38, 0, 0, TAU);
-    ctx.fill();
-    if (e.flash > 0) ctx.globalAlpha = 0.55;
-    const look = e.look || e.kind;
-    if (look === "marine") drawMarine();
-    else if (look === "archer") drawArcher();
-    else if (look === "chain") drawChain();
-    else if (look === "zhang") drawBoss(e);
-    else if (e.kind === "foot") drawFoot();
-    else if (e.kind === "skim") drawSkim();
-    else if (e.kind === "halb") drawHalb();
-    else drawBoss(e);
-    ctx.globalAlpha = 1;
-    if (e.hp < e.maxHp) {
-      const w = e.r * 2;
-      ctx.fillStyle = "rgba(26,18,12,0.35)";
-      ctx.fillRect(-w / 2, -e.r - 8, w, 3);
-      ctx.fillStyle = e.kind === "boss" ? "#e2c56a" : "#c5332a";
-      ctx.fillRect(-w / 2, -e.r - 8, w * clamp(e.hp / e.maxHp, 0, 1), 3);
-    }
-    ctx.restore();
-  }
-
-  function drawFoot() {
-    ctx.fillStyle = "#6a4a32";
-    ctx.beginPath();
-    ctx.ellipse(0, 2, 9, 11, 0, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "#1a120c";
-    ctx.beginPath();
-    ctx.arc(0, -10, 5, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "#8d1e18";
-    ctx.beginPath();
-    ctx.arc(-8, 2, 6, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = "#e2c56a";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(4, 4);
-    ctx.lineTo(16, -12);
-    ctx.stroke();
-  }
-
-  function drawSkim() {
-    ctx.fillStyle = "#c6a56a";
-    ctx.beginPath();
-    ctx.ellipse(0, 2, 7, 9, 0, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "#3a2a1c";
-    ctx.beginPath();
-    ctx.arc(0, -8, 4, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = "#1a120c";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(8, 2, 7, Math.PI * 0.15, Math.PI * 0.9);
-    ctx.stroke();
-  }
-
-  function drawHalb() {
-    ctx.fillStyle = "#2a211c";
-    ctx.fillRect(-10, -8, 20, 22);
-    ctx.strokeStyle = "#e2c56a";
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(-10, -8, 20, 22);
-    ctx.fillStyle = "#1a120c";
-    ctx.beginPath();
-    ctx.arc(0, -14, 5.5, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = "#d7c7a4";
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(12, 16);
-    ctx.lineTo(12, -20);
-    ctx.moveTo(12, -12);
-    ctx.lineTo(20, -6);
-    ctx.stroke();
-  }
-
-  function drawMarine() {
-    ctx.fillStyle = "#3d4c55";
-    ctx.beginPath();
-    ctx.ellipse(0, 2, 9, 11, 0, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "#1a120c";
-    ctx.beginPath();
-    ctx.arc(0, -10, 5, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = "#d7c7a4";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(-9, 2, 6, 0, TAU);
-    ctx.stroke();
-    ctx.strokeStyle = "#e2c56a";
-    ctx.beginPath();
-    ctx.moveTo(4, 4);
-    ctx.lineTo(15, -8);
-    ctx.stroke();
-  }
-
-  function drawArcher() {
-    ctx.fillStyle = "#8d6a45";
-    ctx.beginPath();
-    ctx.ellipse(0, 2, 7, 9, 0, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "#3a2a1c";
-    ctx.beginPath();
-    ctx.arc(0, -8, 4, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = "#1a120c";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(7, 0, 8, -1.1, 1.1);
-    ctx.stroke();
-    ctx.strokeStyle = "#c5332a";
-    ctx.beginPath();
-    ctx.moveTo(12, 0);
-    ctx.lineTo(18, -2);
-    ctx.stroke();
-  }
-
-  function drawChain() {
-    ctx.fillStyle = "#241c18";
-    ctx.fillRect(-11, -8, 22, 22);
-    ctx.strokeStyle = "#e2c56a";
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(0, 2, 8, 0.2, Math.PI - 0.2);
-    ctx.stroke();
-    ctx.strokeStyle = "#d7c7a4";
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(-11, -8, 22, 22);
-    ctx.fillStyle = "#1a120c";
-    ctx.beginPath();
-    ctx.arc(0, -14, 5.5, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = "#c5332a";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(12, 14);
-    ctx.lineTo(12, -16);
-    ctx.stroke();
-  }
-
-  function drawBoss(e) {
-    const wind = e.charge > 0 ? "#f0d48a" : e.look === "zhang" ? "#1a3948" : "#c5332a";
-    ctx.fillStyle = wind;
-    ctx.beginPath();
-    ctx.ellipse(0, 4, 16, 18, 0, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = "#f0d48a";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = "#e6c2a0";
-    ctx.beginPath();
-    ctx.arc(0, -16, 7, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "#1a120c";
-    ctx.fillRect(-12, -30, 24, 5);
-    ctx.beginPath();
-    ctx.ellipse(0, -40, 16, 7, 0, 0, TAU);
-    ctx.fillStyle = "rgba(244,231,207,0.92)";
-    ctx.fill();
-    ctx.strokeStyle = "#e2c56a";
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, -34);
-    ctx.lineTo(0, -48);
-    ctx.stroke();
-    ctx.fillStyle = "#8d1e18";
-    ctx.fillRect(18, -8, 4, 22);
-    ctx.fillStyle = "#f4e7cf";
-    ctx.font = `700 11px ${FONT}`;
-    ctx.textAlign = "center";
-    ctx.fillText(e.zh || "颜良", 0, 8);
-    if (e.look === "zhang") {
-      ctx.fillStyle = "#1a3948";
-      ctx.fillRect(-16, 16, 32, 6);
-      ctx.fillStyle = "#e2c56a";
-      ctx.fillRect(-2, -48, 4, 16);
-    }
-  }
-
-  function updateCamera(dt, snap) {
-    const tx = clamp(player.x - viewW / 2, 0, Math.max(0, WORLD - viewW));
-    const ty = clamp(player.y - viewH / 2, 0, Math.max(0, WORLD - viewH));
-    if (snap) {
-      camX = tx;
-      camY = ty;
-      return;
-    }
-    const k = 1 - Math.pow(0.001, dt);
-    camX += (tx - camX) * k;
-    camY += (ty - camY) * k;
-  }
-
-  function frame(now) {
-    state.frame += 1;
-    fpsCount += 1;
-    if (!fpsStamp) fpsStamp = now;
-    if (now - fpsStamp >= 1000) {
-      state.fps = fpsCount;
-      fpsCount = 0;
-      fpsStamp = now;
-    }
-    if (!lastTs) lastTs = now;
-    let dt = Math.min(0.1, (now - lastTs) / 1000);
-    lastTs = now;
-    if (state.mode === "title") {
-      state.idle += dt;
-      player.x = WORLD * 0.5;
-      player.y = WORLD * 0.47;
-      updateCamera(dt, false);
-    } else if (state.mode === "playing") {
-      acc += dt;
-      let guard = 0;
-      while (acc >= STEP && guard < 3 && state.mode === "playing") {
-        updatePlaying(STEP);
-        acc -= STEP;
-        guard++;
-      }
-      if (state.mode !== "playing") acc = 0;
-      updateCamera(dt, false);
-    }
-    draw();
-    onFrame(fillView());
-    raf = requestAnimationFrame(frame);
-  }
-
-  function startLoop() {
-    resize();
-    ensureTerrain();
-    const lookX = WORLD * 0.5 - viewW / 2;
-    const lookY = WORLD * 0.47 - viewH / 2;
-    camX = clamp(lookX, 0, Math.max(0, WORLD - viewW));
-    camY = clamp(lookY, 0, Math.max(0, WORLD - viewH));
-    state.muted = !!state.best.muted;
-    cancelAnimationFrame(raf);
-    lastTs = 0;
-    raf = requestAnimationFrame(frame);
-  }
-
-  function setRoster(hero) {
-    state.hero = hero === "zhuge" ? "zhuge" : "guan-yu";
-    state.stage = state.hero === "zhuge" ? "chibi" : "baima";
-    terrain = null;
-    emit("roster");
-  }
-
-  function startRun(stageId) {
-    if (stageId === "chibi" || stageId === "baima") state.stage = stageId;
-    if (state.stage !== "chibi") state.stage = "baima";
-    state.hero = state.stage === "chibi" ? "zhuge" : "guan-yu";
-    resetRun();
-    terrain = null;
-    spawnAcc = 0;
-    state.mode = "playing";
-    spawnRing();
-    updateCamera(0, true);
-    emit("start");
-  }
-
-  function showTitle() {
-    resetRun();
-    state.mode = "title";
-    emit("title");
-  }
-
-  function setPaused(paused) {
-    if (paused && state.mode === "playing") {
+  function setPaused(on) {
+    if (on) {
+      if (state.mode !== "playing") return;
+      state.held = false;
       state.mode = "paused";
-      input.touch = false;
+      syncMusic();
+      sfx.ui();
       emit("paused");
-    } else if (!paused && state.mode === "paused") {
+      return;
+    }
+    if (state.mode !== "paused" || state.held) return;
+    state.mode = "playing";
+    syncMusic();
+    sfx.ui();
+    emit("resume");
+  }
+
+  function holdForDive() {
+    if (state.mode === "playing") {
+      state.held = true;
+      state.mode = "paused";
+      syncMusic();
+    }
+  }
+
+  function releaseHold() {
+    if (!state.held) return;
+    state.held = false;
+    if (state.mode === "paused") {
       state.mode = "playing";
-      emit("resume");
+      syncMusic();
     }
   }
 
   function continueMilestone() {
     if (state.mode !== "milestone") return;
     state.mode = "playing";
+    syncMusic();
     emit("resume");
   }
 
-  const api = {
-    startLoop,
-    startRun,
-    setRoster,
-    gradeScroll,
-    closeScroll,
-    showTitle,
-    choose,
-    setPaused,
-    continueMilestone,
-    resize,
-    setHooks(hooks) {
-      onFrame = hooks.onFrame || onFrame;
-      onEvent = hooks.onEvent || onEvent;
-    },
-    setKeys(x, y) {
-      input.kx = x;
-      input.ky = y;
-    },
-    setTouch(x, y, active) {
-      input.touch = active;
-      input.tx = x;
-      input.ty = y;
-    },
-    clearInput() {
-      input.kx = 0;
-      input.ky = 0;
-      input.tx = 0;
-      input.ty = 0;
-      input.touch = false;
-    },
-    toggleMute() {
-      state.muted = !state.muted;
-      state.best.muted = state.muted;
-      persist();
-      return state.muted;
-    },
-    getMuted() {
-      return state.muted;
-    },
-    getMode() {
-      return state.mode;
-    },
-    getState() {
-      return fillView();
-    },
-    holdForDive() {
-      if (state.mode === "playing") {
-        state.mode = "paused";
-        state._held = true;
-        input.touch = false;
-        emit("paused");
-        return true;
+  function toggleMute() {
+    muted = !muted;
+    setMuted(muted);
+    const save = loadSave();
+    save.muted = muted;
+    writeSave(save);
+    emit("mute");
+    return muted;
+  }
+
+  function nearest(n, limit = 99999) {
+    const list = [];
+    for (const e of enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.x - player.x, e.y - player.y);
+      if (d > limit) continue;
+      list.push({ e, d });
+    }
+    list.sort((a, b) => a.d - b.d);
+    return list.slice(0, n).map((item) => item.e);
+  }
+
+  function aimNow() {
+    const foe = nearest(1)[0];
+    if (!foe) return player.facing;
+    return Math.atan2(foe.y - player.y, foe.x - player.x);
+  }
+
+  function hurtEnemy(e, amount, knock) {
+    if (!e || !e.alive) return;
+    e.hp -= amount;
+    sfx.hit();
+    if (knock) {
+      const dx = e.x - player.x;
+      const dy = e.y - player.y;
+      const len = Math.hypot(dx, dy) || 1;
+      e.x += (dx / len) * knock;
+      e.y += (dy / len) * knock;
+    }
+    if (e.hp <= 0) killEnemy(e);
+  }
+
+  function hurtPlayer(amount) {
+    if (player.iframe > 0 || state.mode !== "playing" || state.hp <= 0) return;
+    const d = state._d || derived();
+    const loss = Math.max(1, Math.round(amount * d.armor));
+    state.hp -= loss;
+    player.iframe = 0.48;
+    state.shake = reduceMotion ? 0 : 0.12;
+    sfx.hurt();
+    if (state.hp <= 0) {
+      state.hp = 0;
+      state.mode = "gameover";
+      syncMusic();
+      sfx.defeat();
+      saveBest();
+      emit("gameover");
+    }
+  }
+
+  function killEnemy(e) {
+    if (!e.alive) return;
+    e.alive = false;
+    state.kills += 1;
+    sfx.death();
+    spawnGem(e.x, e.y, e.xp);
+    if (e.elite && !e.boss) spawnChest(e.x, e.y);
+    if (e.boss) {
+      state.bossDead = true;
+      state.winQueued = true;
+    }
+    float(e.x, e.y - e.r - 6, `+${e.xp}`);
+  }
+
+  function spawnGem(x, y, xp) {
+    const gem = acquire(gems, 120);
+    if (!gem) return;
+    gem.alive = true;
+    gem.x = x;
+    gem.y = y;
+    gem.xp = xp;
+    gem.r = 7;
+  }
+
+  function spawnChest(x, y) {
+    if (state.chestCd > 0) return;
+    if (chests.some((c) => c.alive)) return;
+    const chest = acquire(chests, 4);
+    if (!chest) return;
+    chest.alive = true;
+    chest.x = x + 16;
+    chest.y = y + 4;
+    chest.r = 12;
+  }
+
+  function spawnEnemy(kind, x, y, opts = {}) {
+    const base = ENEMIES[kind] || ENEMIES.sword;
+    const e = acquire(enemies, 80);
+    if (!e) return null;
+    const boss = !!opts.boss;
+    const elite = !!opts.elite && !boss;
+    const scale = boss ? 1.7 : elite ? 1.32 : 1;
+    const grow = boss ? 1 : 1 + state.time / 95;
+    e.alive = true;
+    e.uid = ++serial;
+    e.kind = kind;
+    e.archetype = boss ? opts.archetype || kind : kind;
+    e.elite = elite;
+    e.boss = boss;
+    e.name = opts.name || (boss ? stageMeta().boss : elite ? `Elite ${base.name}` : base.name);
+    e.x = x;
+    e.y = y;
+    e.r = base.r * scale;
+    e.maxHp = opts.hp || Math.round(base.hp * grow * (elite ? 4.4 : 1) * (boss ? 1 : 1));
+    if (boss && !opts.hp) e.maxHp = 680;
+    e.hp = e.maxHp;
+    e.speed = base.speed * (elite ? 1.05 : 1) * (boss ? 0.9 : 1);
+    e.dmg = base.dmg * (elite ? 1.35 : 1) * (boss ? 1.55 : 1);
+    e.xp = boss ? 30 : elite ? 8 : base.xp;
+    e.range = base.range * (boss ? 1.2 : 1);
+    e.charge = 0;
+    e.chargeCd = 0.35;
+    e.thrust = 0;
+    e.thrustCd = 0.25;
+    e.thrustDid = false;
+    e.thrusts = 0;
+    e.charges = 0;
+    e.shots = 0;
+    e.shot = 0.32;
+    e.windup = 0;
+    e.touch = 0;
+    e.tele = 0;
+    e.bookAt = -1;
+    e.facing = 0;
+    e.sx = x;
+    e.sy = y;
+    return e;
+  }
+
+  function launch(kind, ang, s, look) {
+    const p = acquire(projectiles, 110);
+    if (!p) return;
+    p.alive = true;
+    p.kind = kind;
+    p.look = look || s.look;
+    p.x = player.x;
+    p.y = player.y;
+    p.ox = player.x;
+    p.oy = player.y;
+    p.ang = ang;
+    p.dist = 0;
+    p.max = Math.max(80, s.range);
+    p.speed = s.speed;
+    p.vx = Math.cos(ang) * s.speed;
+    p.vy = Math.sin(ang) * s.speed;
+    p.life = s.life;
+    p.r = Math.max(4, s.radius);
+    p.damage = s.damage;
+    p.pierce = s.pierce || 0;
+    p.color = s.color;
+    p.knock = kind === "lob" ? 14 : 8;
+    p.lift = 78;
+    p.back = false;
+    p.hit = new Set();
+  }
+
+  function spread(kind, s, aim) {
+    const n = Math.max(1, s.count | 0);
+    const width = n === 1 ? 0 : Math.min(1.15, 0.2 * (n - 1));
+    for (let i = 0; i < n; i++) {
+      const a = n === 1 ? aim : aim - width / 2 + (width * i) / (n - 1);
+      launch(kind, a, s, s.look);
+    }
+  }
+
+  function fireWeapon(w, s) {
+    state.fired += 1;
+    const aim = aimNow();
+    player.aim = aim;
+    if (s.sound && sfx[s.sound]) sfx[s.sound]();
+    if (s.behavior === "arc") {
+      const n = Math.max(1, s.count | 0);
+      for (let i = 0; i < n; i++) {
+        slashes.push({
+          x: player.x,
+          y: player.y,
+          ang: aim,
+          arc: s.arc,
+          r: s.range,
+          life: 0.16 + i * 0.09,
+          delay: i * 0.08,
+          damage: s.damage,
+          color: s.color,
+          hit: new Set(),
+        });
       }
-      return false;
-    },
-    releaseHold() {
-      if (state._held && state.mode === "paused") {
-        state._held = false;
-        state.mode = "playing";
-        emit("resume");
+      if (s.flame) {
+        launch("throw", aim, { ...s, radius: 16, speed: 280, life: 0.62, pierce: 4, damage: s.damage * 0.55, color: "#ff6a2a" }, "fire");
+      }
+    } else if (s.behavior === "throw" || s.behavior === "bolt") {
+      spread(s.behavior === "bolt" ? "bolt" : "throw", s, aim);
+    } else if (s.behavior === "lob") {
+      spread("lob", s, aim);
+    } else if (s.behavior === "boom") {
+      spread("boom", s, aim);
+    } else if (s.behavior === "puddle") {
+      const foes = nearest(Math.max(1, s.count), 520);
+      const n = Math.max(1, s.count | 0);
+      for (let i = 0; i < n; i++) {
+        const foe = foes[i] || foes[0];
+        const a = aim + i * 0.8;
+        const dist = foe ? 0 : 70 + i * 24;
+        const x = foe ? foe.x + Math.cos(a) * (i === 0 ? 0 : 28) : player.x + Math.cos(a) * dist;
+        const y = foe ? foe.y + Math.sin(a) * (i === 0 ? 0 : 28) : player.y + Math.sin(a) * dist;
+        puddles.push({ x, y, r: s.range, life: s.life, tick: 0.05, damage: s.damage * 0.5, color: s.color });
+      }
+      if (puddles.length > 18) puddles.splice(0, puddles.length - 18);
+    } else if (s.behavior === "strike") {
+      const foes = nearest(Math.max(1, s.count), 540);
+      if (!foes.length) {
+        bolts.push({ x: player.x + Math.cos(aim) * 90, y: player.y + Math.sin(aim) * 90, life: 0.16, color: s.color });
+      }
+      for (const foe of foes) {
+        hurtEnemy(foe, s.damage, 2);
+        bolts.push({ x: foe.x, y: foe.y, life: 0.18, color: s.color });
+      }
+      if (bolts.length > 24) bolts.splice(0, bolts.length - 24);
+    } else if (s.behavior === "pulse") {
+      rings.push({ x: player.x, y: player.y, r: 16, max: s.range, life: 0.42, color: s.color });
+      if (rings.length > 6) rings.shift();
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        if (Math.hypot(e.x - player.x, e.y - player.y) <= s.range + e.r) hurtEnemy(e, s.damage, 18);
+      }
+    }
+    w.cd = s.cooldown;
+  }
+
+  function updateOrbit(w, s, dt) {
+    w.spin += dt * s.spin;
+    w.soundCd -= dt;
+    if (w.soundCd <= 0) {
+      sfx.spin();
+      w.soundCd = 0.85;
+    }
+    const n = Math.max(1, s.count | 0);
+    for (let i = 0; i < n; i++) {
+      const a = w.spin + (i / n) * Math.PI * 2;
+      const x = player.x + Math.cos(a) * s.range;
+      const y = player.y + Math.sin(a) * s.range * 0.78;
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        const dx = e.x - x;
+        const dy = e.y - y;
+        if (dx * dx + dy * dy <= (e.r + s.radius) * (e.r + s.radius)) {
+          if (state.time - e.bookAt > 0.28) {
+            e.bookAt = state.time;
+            hurtEnemy(e, s.damage, 4);
+          }
+        }
+      }
+    }
+  }
+
+  function updateAura(w, s, dt) {
+    w.tick -= dt;
+    if (w.tick > 0) return;
+    w.tick = s.cooldown;
+    if (s.sound && sfx[s.sound]) sfx[s.sound]();
+    let hit = false;
+    for (const e of enemies) {
+      if (!e.alive) continue;
+      if (Math.hypot(e.x - player.x, e.y - player.y) <= s.range + e.r) {
+        hurtEnemy(e, s.damage, 16);
+        hit = true;
+      }
+    }
+    if (hit && WEAPONS[w.id].evolved) {
+      const maxHp = (state._d || derived()).maxHp;
+      state.hp = Math.min(maxHp, state.hp + 1);
+    }
+  }
+
+  function updateWeapons(dt) {
+    if (state.holdFire) return;
+    for (const w of state.weapons) {
+      const s = statsFor(w);
+      if (s.behavior === "orbit") updateOrbit(w, s, dt);
+      else if (s.behavior === "aura") updateAura(w, s, dt);
+      else {
+        w.cd -= dt;
+        if (w.cd <= 0) fireWeapon(w, s);
+      }
+    }
+  }
+
+  function updateSlashes(dt) {
+    for (let i = slashes.length - 1; i >= 0; i--) {
+      const s = slashes[i];
+      s.life -= dt;
+      if (s.life <= 0) {
+        slashes.splice(i, 1);
+        continue;
+      }
+      if (s.delay > 0) {
+        s.delay -= dt;
+        continue;
+      }
+      for (const e of enemies) {
+        if (!e.alive || s.hit.has(e.uid)) continue;
+        const dx = e.x - s.x;
+        const dy = e.y - s.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > s.r + e.r) continue;
+        let ang = Math.atan2(dy, dx) - s.ang;
+        while (ang > Math.PI) ang -= Math.PI * 2;
+        while (ang < -Math.PI) ang += Math.PI * 2;
+        if (Math.abs(ang) > s.arc / 2 + 0.08) continue;
+        s.hit.add(e.uid);
+        hurtEnemy(e, s.damage, 10);
+      }
+    }
+  }
+
+  function hitProjectile(p) {
+    for (const e of enemies) {
+      if (!e.alive || p.hit.has(e.uid)) continue;
+      const dx = e.x - p.x;
+      const dy = e.y - p.y;
+      if (dx * dx + dy * dy <= (e.r + p.r) * (e.r + p.r)) {
+        p.hit.add(e.uid);
+        hurtEnemy(e, p.damage, p.knock || 6);
+        if (p.pierce > 0) p.pierce -= 1;
+        else {
+          p.alive = false;
+          return;
+        }
+      }
+    }
+  }
+
+  function updateProjectiles(dt) {
+    for (const p of projectiles) {
+      if (!p.alive) continue;
+      if (p.kind === "lob") {
+        p.dist += p.speed * dt;
+        const u = Math.min(1, p.dist / p.max);
+        const lift = Math.sin(u * Math.PI) * p.lift;
+        p.x = p.ox + Math.cos(p.ang) * p.dist;
+        p.y = p.oy + Math.sin(p.ang) * p.dist - lift;
+        if (p.dist >= p.max) p.alive = false;
+      } else if (p.kind === "boom") {
+        p.dist += p.speed * dt * (p.back ? -1 : 1);
+        if (!p.back && p.dist >= p.max) {
+          p.back = true;
+          p.hit = new Set();
+        }
+        if (p.back && p.dist <= 0) p.alive = false;
+        p.x = p.ox + Math.cos(p.ang) * Math.max(0, p.dist);
+        p.y = p.oy + Math.sin(p.ang) * Math.max(0, p.dist);
       } else {
-        state._held = false;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.life -= dt;
+        if (p.life <= 0) p.alive = false;
+      }
+      if (!p.alive) continue;
+      if (p.x < -80 || p.y < -80 || p.x > WORLD + 80 || p.y > WORLD + 80) p.alive = false;
+      else hitProjectile(p);
+    }
+  }
+
+  function updatePuddles(dt) {
+    for (let i = puddles.length - 1; i >= 0; i--) {
+      const pool = puddles[i];
+      pool.life -= dt;
+      pool.tick -= dt;
+      if (pool.life <= 0) {
+        puddles.splice(i, 1);
+        continue;
+      }
+      if (pool.tick <= 0) {
+        pool.tick = 0.4;
+        for (const e of enemies) {
+          if (!e.alive) continue;
+          if (Math.hypot(e.x - pool.x, e.y - pool.y) <= pool.r + e.r * 0.4) hurtEnemy(e, pool.damage, 2);
+        }
+      }
+    }
+  }
+
+  function touchDamage(e, dt) {
+    e.touch -= dt;
+    const dist = Math.hypot(e.x - player.x, e.y - player.y);
+    if (dist < e.r + player.r && e.touch <= 0) {
+      e.touch = 0.5;
+      hurtPlayer(e.dmg);
+    }
+  }
+
+  function updateCavalry(e, dt) {
+    const dx = player.x - e.x;
+    const dy = player.y - e.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    e.facing = Math.atan2(dy, dx);
+    if (e.boss && e.tele > 0) {
+      e.tele -= dt;
+      if (e.tele <= 0) {
+        e.charge = 0.55;
+        e.charges += 1;
+      }
+      touchDamage(e, dt);
+      return;
+    }
+    let speed = e.speed;
+    if (e.charge > 0) {
+      e.charge -= dt;
+      speed *= 2.2;
+    } else {
+      e.chargeCd -= dt;
+      const trigger = e.boss ? 320 : 230;
+      if (dist < trigger && e.chargeCd <= 0) {
+        if (e.boss) {
+          e.tele = 0.75;
+          e.chargeCd = 2.3;
+        } else {
+          e.charge = 0.42;
+          e.chargeCd = 1.28;
+          e.charges += 1;
+        }
+      }
+    }
+    e.x += (dx / dist) * speed * dt;
+    e.y += (dy / dist) * speed * dt;
+    touchDamage(e, dt);
+  }
+
+  function updateSpear(e, dt) {
+    const dx = player.x - e.x;
+    const dy = player.y - e.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    e.facing = Math.atan2(dy, dx);
+    if (e.thrust > 0) {
+      e.thrust -= dt;
+      if (!e.thrustDid && e.thrust < 0.18) {
+        e.thrustDid = true;
+        if (dist < e.range + player.r + 6) hurtPlayer(e.dmg);
+      }
+    } else {
+      e.thrustCd -= dt;
+      if (dist > e.range * 0.82) {
+        e.x += (dx / dist) * e.speed * dt;
+        e.y += (dy / dist) * e.speed * dt;
+      } else if (e.thrustCd <= 0) {
+        e.thrust = e.boss ? 0.42 : 0.32;
+        e.thrustDid = false;
+        e.thrustCd = e.boss ? 0.72 : 0.95;
+        e.thrusts += 1;
+      }
+    }
+    touchDamage(e, dt);
+  }
+
+  function shootArrow(e) {
+    const arrow = acquire(arrows, 48);
+    if (!arrow) return;
+    const dx = player.x - e.x;
+    const dy = player.y - e.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    arrow.alive = true;
+    arrow.x = e.x + (dx / dist) * (e.r + 8);
+    arrow.y = e.y + (dy / dist) * (e.r + 8);
+    arrow.vx = (dx / dist) * 310;
+    arrow.vy = (dy / dist) * 310;
+    arrow.life = 1.7;
+    arrow.r = 4;
+    arrow.damage = e.dmg;
+  }
+
+  function updateArcher(e, dt) {
+    const dx = player.x - e.x;
+    const dy = player.y - e.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    e.facing = Math.atan2(dy, dx);
+    const prefer = e.boss ? 150 : 188;
+    let mx = dx;
+    let my = dy;
+    if (dist < prefer - 36) {
+      mx = -dx;
+      my = -dy;
+    } else if (dist <= prefer + 48) {
+      mx = -dy;
+      my = dx;
+    }
+    const ml = Math.hypot(mx, my) || 1;
+    if (e.windup <= 0) {
+      e.x += (mx / ml) * e.speed * dt;
+      e.y += (my / ml) * e.speed * dt;
+    }
+    if (e.windup > 0) {
+      e.windup -= dt;
+      if (e.windup <= 0) {
+        shootArrow(e);
+        e.shots += 1;
+        e.shot = e.boss ? 0.8 : 1.15;
+      }
+    } else {
+      e.shot -= dt;
+      if (e.shot <= 0 && dist < 360) e.windup = 0.36;
+    }
+    touchDamage(e, dt);
+  }
+
+  function updateSword(e, dt) {
+    const dx = player.x - e.x;
+    const dy = player.y - e.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    e.facing = Math.atan2(dy, dx);
+    e.x += (dx / dist) * e.speed * dt;
+    e.y += (dy / dist) * e.speed * dt;
+    touchDamage(e, dt);
+  }
+
+  function separate() {
+    const live = [];
+    for (const e of enemies) if (e.alive) live.push(e);
+    for (let i = 0; i < live.length; i++) {
+      for (let j = i + 1; j < live.length; j++) {
+        const a = live[i];
+        const b = live[j];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy);
+        const min = a.r + b.r - 1;
+        if (dist > 0 && dist < min) {
+          const push = (min - dist) / 2;
+          dx /= dist;
+          dy /= dist;
+          a.x -= dx * push;
+          a.y -= dy * push;
+          b.x += dx * push;
+          b.y += dy * push;
+        }
+      }
+    }
+  }
+
+  function clampBody(body) {
+    body.x = Math.max(36, Math.min(WORLD - 36, body.x));
+    body.y = Math.max(36, Math.min(WORLD - 36, body.y));
+  }
+
+  function updateEnemies(dt) {
+    for (const e of enemies) {
+      if (!e.alive) continue;
+      const kind = e.boss ? e.archetype : e.kind;
+      if (kind === "cavalry") updateCavalry(e, dt);
+      else if (kind === "spear") updateSpear(e, dt);
+      else if (kind === "archer") updateArcher(e, dt);
+      else updateSword(e, dt);
+      clampBody(e);
+    }
+    separate();
+  }
+
+  function updateArrows(dt) {
+    for (const arrow of arrows) {
+      if (!arrow.alive) continue;
+      arrow.life -= dt;
+      arrow.x += arrow.vx * dt;
+      arrow.y += arrow.vy * dt;
+      if (Math.hypot(arrow.x - player.x, arrow.y - player.y) < arrow.r + player.r) {
+        arrow.alive = false;
+        hurtPlayer(arrow.damage);
+        continue;
+      }
+      if (arrow.life <= 0) arrow.alive = false;
+    }
+  }
+
+  function updatePickups(dt) {
+    const reach = (state._d || derived()).pickup;
+    for (const gem of gems) {
+      if (!gem.alive) continue;
+      const dx = player.x - gem.x;
+      const dy = player.y - gem.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      if (dist < reach) {
+        gem.x += (dx / dist) * 320 * dt;
+        gem.y += (dy / dist) * 320 * dt;
+      }
+      if (dist < player.r + gem.r) {
+        gem.alive = false;
+        if (gem.xp > 0) {
+          addXp(gem.xp);
+          sfx.xp();
+        }
+        if (state.winQueued && state.mode === "playing") beginVictory();
+      }
+    }
+    if (state.mode !== "playing") return;
+    for (const chest of chests) {
+      if (!chest.alive) continue;
+      const dx = player.x - chest.x;
+      const dy = player.y - chest.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      if (dist < reach) {
+        chest.x += (dx / dist) * 260 * dt;
+        chest.y += (dy / dist) * 260 * dt;
+      }
+      if (dist < player.r + chest.r + 4) {
+        chest.alive = false;
+        openChest();
+        return;
+      }
+    }
+  }
+
+  function updateSpawns(dt) {
+    state.spawnT -= dt;
+    state.eliteT -= dt;
+    state.chestCd = Math.max(0, state.chestCd - dt);
+    const cap = 58;
+    const alive = enemies.reduce((n, e) => n + (e.alive ? 1 : 0), 0);
+    if (state.spawnT <= 0 && alive < cap) {
+      state.spawnT = Math.max(0.32, 0.95 - state.time / 220);
+      const kind = KINDS[state.spawnN % 4];
+      state.spawnN += 1;
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 300 + Math.random() * 180;
+      spawnEnemy(kind, player.x + Math.cos(ang) * dist, player.y + Math.sin(ang) * dist);
+    }
+    if (state.eliteT <= 0 && state.time > 16 && alive < cap) {
+      state.eliteT = 14;
+      const kind = KINDS[Math.floor(Math.random() * 4)];
+      const ang = Math.random() * Math.PI * 2;
+      spawnEnemy(kind, player.x + Math.cos(ang) * 260, player.y + Math.sin(ang) * 260, { elite: true });
+    }
+    if (!state.bossSpawned && state.time >= BOSS_AT) {
+      state.bossSpawned = true;
+      const meta = stageMeta();
+      spawnEnemy(meta.bossKind, player.x + 20, player.y - 260, {
+        boss: true,
+        archetype: meta.bossKind,
+        name: meta.boss,
+      });
+      state.mode = "milestone";
+      syncMusic();
+      sfx.milestone();
+      emit("milestone");
+    }
+  }
+
+  function updateFloats(dt) {
+    for (let i = floats.length - 1; i >= 0; i--) {
+      floats[i].life -= dt;
+      floats[i].y -= 18 * dt;
+      if (floats[i].life <= 0) floats.splice(i, 1);
+    }
+    for (let i = bolts.length - 1; i >= 0; i--) {
+      bolts[i].life -= dt;
+      if (bolts[i].life <= 0) bolts.splice(i, 1);
+    }
+    for (let i = rings.length - 1; i >= 0; i--) {
+      const ring = rings[i];
+      ring.life -= dt;
+      ring.r += (ring.max - ring.r) * Math.min(1, dt * 6);
+      if (ring.life <= 0) rings.splice(i, 1);
+    }
+  }
+
+  function movePlayer(dt) {
+    if (player.iframe > 0) player.iframe -= dt;
+    let mx = 0;
+    let my = 0;
+    if (keys.has("arrowup") || keys.has("w") || keys.has("keyw")) my -= 1;
+    if (keys.has("arrowdown") || keys.has("s") || keys.has("keys")) my += 1;
+    if (keys.has("arrowleft") || keys.has("a") || keys.has("keya")) mx -= 1;
+    if (keys.has("arrowright") || keys.has("d") || keys.has("keyd")) mx += 1;
+    if (touch.active) {
+      mx += touch.x;
+      my += touch.y;
+    }
+    const len = Math.hypot(mx, my);
+    if (len > 1) {
+      mx /= len;
+      my /= len;
+    }
+    if (len > 0.12) {
+      const speed = (state._d || derived()).speed;
+      player.x += mx * speed * dt;
+      player.y += my * speed * dt;
+      player.facing = Math.atan2(my, mx);
+      if (!nearest(1)[0]) player.aim = player.facing;
+    }
+    clampBody(player);
+    const d = state._d || derived();
+    if (d.recovery > 0 && state.hp < d.maxHp && state.hp > 0) {
+      state.hp = Math.min(d.maxHp, state.hp + d.recovery * 0.4 * dt);
+    }
+  }
+
+  function update(dt) {
+    if (state.mode !== "playing") return;
+    state._d = derived();
+    state.time += dt;
+    if (state.shake > 0) state.shake -= dt;
+    movePlayer(dt);
+    updateWeapons(dt);
+    if (state.mode !== "playing") return;
+    updateSlashes(dt);
+    updateProjectiles(dt);
+    updatePuddles(dt);
+    updateEnemies(dt);
+    if (state.mode !== "playing") return;
+    updateArrows(dt);
+    updatePickups(dt);
+    if (state.mode !== "playing") return;
+    updateSpawns(dt);
+    updateFloats(dt);
+    if (state.time >= HOLD_AT && !state.winQueued && state.mode === "playing") {
+      state.winQueued = true;
+      state.holdWin = true;
+      beginVictory();
+    }
+  }
+
+  function ensureTerrain(force) {
+    if (terrain && terrainStage === state.stage && !force) return;
+    terrainStage = state.stage;
+    const scale = 0.5;
+    const c = document.createElement("canvas");
+    c.width = Math.floor(WORLD * scale);
+    c.height = Math.floor(WORLD * scale);
+    const tg = c.getContext("2d");
+    tg.fillStyle = state.stage === "chibi" ? "#d9c4a0" : "#e4cfa6";
+    tg.fillRect(0, 0, c.width, c.height);
+    tg.font = "18px Palatino, Georgia, serif";
+    if (state.stage === "chibi") {
+      tg.fillStyle = "#2c4158";
+      tg.fillRect(0, 980 * scale, c.width, 640 * scale);
+      const ships = [
+        [620, 1360],
+        [1280, 1420],
+        [1200, 1360],
+        [1960, 1480],
+        [900, 1540],
+        [1700, 1630],
+        [2460, 1480],
+      ];
+      for (const [sx, sy] of ships) {
+        tg.fillStyle = "#6b4b32";
+        tg.fillRect(sx * scale, sy * scale, 110, 28);
+        tg.fillStyle = "#c5332a";
+        tg.fillRect(sx * scale + 48, sy * scale - 34, 8, 34);
+        tg.fillStyle = "#f3e6cf";
+        tg.fillRect(sx * scale + 56, sy * scale - 28, 18, 12);
+      }
+      tg.fillStyle = "#f3e6cf";
+      tg.fillText("Yangtze", 780, 1480 * scale);
+      tg.fillText("Wulin", 900, 1480 * scale);
+      tg.fillStyle = "#1a120c";
+      tg.fillText("Red Cliffs", 760, 1660 * scale);
+    } else {
+      tg.fillStyle = "#c4922f";
+      tg.fillRect(0, 1120 * scale, c.width, 340 * scale);
+      tg.fillStyle = "#8d6a24";
+      tg.fillRect(0, 1120 * scale, c.width, 10);
+      tg.fillRect(0, 1450 * scale, c.width, 10);
+      tg.fillStyle = "#6a4516";
+      tg.fillText("Yellow River", 760, 1490 * scale);
+      tg.fillText("Baima Ford", 760, 1560 * scale);
+    }
+    terrain = c;
+  }
+
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    viewW = canvas.clientWidth || window.innerWidth || 390;
+    viewH = canvas.clientHeight || window.innerHeight || 844;
+    canvas.width = Math.max(1, Math.floor(viewW * dpr));
+    canvas.height = Math.max(1, Math.floor(viewH * dpr));
+  }
+
+  function worldX(x) {
+    return x - cam.x;
+  }
+  function worldY(y) {
+    return y - cam.y;
+  }
+
+  function drawActor(kind, e, x, y) {
+    const f = e.facing || 0;
+    g.save();
+    g.translate(x, y);
+    g.rotate(f);
+    if (kind === "cavalry") {
+      g.fillStyle = "#3a2a1c";
+      g.beginPath();
+      g.ellipse(0, 5, e.r * 1.15, e.r * 0.52, 0, 0, Math.PI * 2);
+      g.fill();
+      g.beginPath();
+      g.ellipse(e.r * 0.95, 1, e.r * 0.36, e.r * 0.26, 0, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = "#24180f";
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(-8, 10);
+      g.lineTo(-12, 18);
+      g.moveTo(6, 10);
+      g.lineTo(8, 18);
+      g.stroke();
+      g.fillStyle = state.stage === "chibi" ? "#243044" : "#8d1e18";
+      g.fillRect(-5, -e.r * 0.85, 10, e.r * 0.62);
+      g.fillStyle = "#e6c2a2";
+      g.beginPath();
+      g.arc(0, -e.r * 0.9, 4.4, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = e.charge > 0 || e.tele > 0 ? "#c5332a" : "#c6a15b";
+      g.lineWidth = 3;
+      g.beginPath();
+      g.moveTo(6, -4);
+      g.lineTo(e.r + (e.charge > 0 ? 26 : 16), -1);
+      g.stroke();
+    } else if (kind === "spear") {
+      g.fillStyle = "#6d6a3e";
+      g.fillRect(-6, -9, 12, 20);
+      g.fillStyle = "#e6c2a2";
+      g.beginPath();
+      g.arc(0, -13, 4.3, 0, Math.PI * 2);
+      g.fill();
+      const reach = e.thrust > 0 ? Math.max(46, e.range * 0.85) : 36;
+      g.strokeStyle = "#8a5a2a";
+      g.lineWidth = 3;
+      g.beginPath();
+      g.moveTo(8, 0);
+      g.lineTo(reach, 0);
+      g.stroke();
+      g.fillStyle = "#e7e1d4";
+      g.beginPath();
+      g.moveTo(reach + 8, 0);
+      g.lineTo(reach - 2, -4);
+      g.lineTo(reach - 2, 4);
+      g.fill();
+    } else if (kind === "archer") {
+      g.fillStyle = "#c6a56a";
+      g.fillRect(-5, -8, 10, 18);
+      g.fillStyle = "#e6c2a2";
+      g.beginPath();
+      g.arc(0, -12, 4, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = "#5c3b22";
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(2, 0, 11, -1.15, 1.15);
+      g.stroke();
+      if (e.windup > 0) {
+        g.strokeStyle = "#f3e6cf";
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(4, 0);
+        g.lineTo(24, 0);
+        g.stroke();
+        g.fillStyle = "#1a120c";
+        g.beginPath();
+        g.moveTo(24, 0);
+        g.lineTo(18, -3);
+        g.lineTo(18, 3);
+        g.fill();
+      }
+    } else {
+      g.fillStyle = "#4a5560";
+      g.fillRect(-7, -9, 14, 20);
+      g.fillStyle = "#e6c2a2";
+      g.beginPath();
+      g.arc(0, -13, 4.2, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#e2c56a";
+      g.beginPath();
+      g.arc(-9, 2, 7.5, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = "#d7dde6";
+      g.lineWidth = 3;
+      g.beginPath();
+      g.moveTo(6, 2);
+      g.lineTo(20, -8);
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  function draw() {
+    ensureTerrain(false);
+    cam.x = Math.max(0, Math.min(WORLD - viewW, player.x - viewW / 2));
+    cam.y = Math.max(0, Math.min(WORLD - viewH, player.y - viewH / 2));
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = "#c4ae86";
+    g.fillRect(0, 0, viewW, viewH);
+    if (state.shake > 0 && !reduceMotion) {
+      g.translate((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 7);
+    }
+    if (terrain) {
+      g.drawImage(terrain, cam.x * 0.5, cam.y * 0.5, viewW * 0.5, viewH * 0.5, 0, 0, viewW, viewH);
+    }
+    for (const pool of puddles) {
+      g.fillStyle = pool.color;
+      g.globalAlpha = 0.45;
+      g.beginPath();
+      g.ellipse(worldX(pool.x), worldY(pool.y), pool.r, pool.r * 0.72, 0, 0, Math.PI * 2);
+      g.fill();
+      g.globalAlpha = 1;
+    }
+    for (const gem of gems) {
+      if (!gem.alive) continue;
+      g.fillStyle = "#1b735c";
+      g.beginPath();
+      const x = worldX(gem.x);
+      const y = worldY(gem.y);
+      g.moveTo(x, y - 7);
+      g.lineTo(x + 6, y);
+      g.lineTo(x, y + 7);
+      g.lineTo(x - 6, y);
+      g.fill();
+    }
+    for (const chest of chests) {
+      if (!chest.alive) continue;
+      const x = worldX(chest.x);
+      const y = worldY(chest.y);
+      g.fillStyle = "#c6a15b";
+      g.fillRect(x - 10, y - 8, 20, 14);
+      g.fillStyle = "#f0d48a";
+      g.fillRect(x - 11, y - 12, 22, 6);
+      g.fillStyle = "#8d1e18";
+      g.fillRect(x - 2, y - 8, 4, 14);
+    }
+    const live = enemies.filter((e) => e.alive).sort((a, b) => a.y - b.y);
+    for (const e of live) {
+      const kind = e.boss ? e.archetype : e.kind;
+      state.seen[kind] = (state.seen[kind] || 0) + 1;
+      const x = worldX(e.x);
+      const y = worldY(e.y);
+      if (e.boss && e.tele > 0) {
+        g.strokeStyle = "rgba(197,51,42,0.85)";
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(worldX(player.x), worldY(player.y));
+        g.stroke();
+      }
+      drawActor(kind, e, x, y);
+      if (e.elite || e.boss) {
+        g.strokeStyle = e.boss ? "#c5332a" : "#f0d48a";
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(x, y, e.r + 8, 0, Math.PI * 2);
+        g.stroke();
+        g.fillStyle = "#1a120c";
+        g.font = "12px Palatino, Georgia, serif";
+        g.textAlign = "center";
+        g.fillText(e.name, x, y - e.r - 12);
+      }
+      if (e.boss || e.elite) {
+        const bw = 28;
+        g.fillStyle = "rgba(26,18,12,0.7)";
+        g.fillRect(x - bw / 2, y + e.r + 6, bw, 4);
+        g.fillStyle = "#c5332a";
+        g.fillRect(x - bw / 2, y + e.r + 6, bw * Math.max(0, e.hp / e.maxHp), 4);
+      }
+    }
+    for (const p of projectiles) {
+      if (!p.alive) continue;
+      const x = worldX(p.x);
+      const y = worldY(p.y);
+      g.save();
+      g.translate(x, y);
+      g.rotate(p.ang || 0);
+      if (p.look === "knife") {
+        g.strokeStyle = p.color;
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(-7, 0);
+        g.lineTo(8, 0);
+        g.stroke();
+      } else if (p.look === "fire") {
+        g.fillStyle = p.color;
+        g.beginPath();
+        g.arc(0, 0, p.r, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = "#fff4c8";
+        g.beginPath();
+        g.arc(-2, 0, p.r * 0.4, 0, Math.PI * 2);
+        g.fill();
+      } else if (p.look === "fan") {
+        g.fillStyle = p.color;
+        g.globalAlpha = 0.85;
+        g.beginPath();
+        g.ellipse(0, 0, p.r + 4, p.r * 0.7, 0, 0, Math.PI * 2);
+        g.fill();
+        g.globalAlpha = 1;
+      } else if (p.look === "axe") {
+        g.strokeStyle = "#6a4516";
+        g.lineWidth = 3;
+        g.beginPath();
+        g.moveTo(-8, 0);
+        g.lineTo(6, 0);
+        g.stroke();
+        g.fillStyle = p.color;
+        g.beginPath();
+        g.ellipse(8, 0, 7, 5, 0, 0, Math.PI * 2);
+        g.fill();
+      } else if (p.look === "cross") {
+        g.strokeStyle = p.color;
+        g.lineWidth = 3;
+        g.beginPath();
+        g.moveTo(-8, 0);
+        g.lineTo(8, 0);
+        g.moveTo(0, -8);
+        g.lineTo(0, 8);
+        g.stroke();
+      } else if (p.kind === "bolt" || p.look === "bolt") {
+        g.strokeStyle = p.color;
+        g.lineWidth = 3;
+        g.beginPath();
+        g.moveTo(-12, 0);
+        g.lineTo(10, 0);
+        g.stroke();
+      } else {
+        g.fillStyle = p.color;
+        g.beginPath();
+        g.arc(0, 0, p.r, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.restore();
+    }
+    for (const arrow of arrows) {
+      if (!arrow.alive) continue;
+      g.save();
+      g.translate(worldX(arrow.x), worldY(arrow.y));
+      g.rotate(Math.atan2(arrow.vy, arrow.vx));
+      g.strokeStyle = "#f3e6cf";
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(-8, 0);
+      g.lineTo(7, 0);
+      g.stroke();
+      g.fillStyle = "#1a120c";
+      g.beginPath();
+      g.moveTo(9, 0);
+      g.lineTo(4, -3);
+      g.lineTo(4, 3);
+      g.fill();
+      g.restore();
+    }
+    for (const s of slashes) {
+      if (s.delay > 0) continue;
+      g.strokeStyle = s.color;
+      g.lineWidth = 7;
+      g.lineCap = "round";
+      g.beginPath();
+      g.arc(worldX(s.x), worldY(s.y), Math.max(24, s.r * 0.72), s.ang - s.arc / 2, s.ang + s.arc / 2);
+      g.stroke();
+    }
+    for (const w of state.weapons) {
+      const def = WEAPONS[w.id];
+      if (!def || def.behavior !== "orbit") continue;
+      const s = statsFor(w);
+      const n = Math.max(1, s.count | 0);
+      for (let i = 0; i < n; i++) {
+        const a = w.spin + (i / n) * Math.PI * 2;
+        const x = worldX(player.x + Math.cos(a) * s.range);
+        const y = worldY(player.y + Math.sin(a) * s.range * 0.78);
+        g.fillStyle = s.color;
+        g.fillRect(x - 6, y - 8, 12, 16);
+        g.strokeStyle = "#1a120c";
+        g.strokeRect(x - 6, y - 8, 12, 16);
+      }
+    }
+    const aura = state.weapons.find((w) => WEAPONS[w.id] && WEAPONS[w.id].behavior === "aura");
+    if (aura) {
+      const s = statsFor(aura);
+      g.strokeStyle = s.color;
+      g.globalAlpha = 0.75;
+      g.lineWidth = 3;
+      g.beginPath();
+      g.arc(worldX(player.x), worldY(player.y), s.range, 0, Math.PI * 2);
+      g.stroke();
+      g.globalAlpha = 1;
+    }
+    for (const bolt of bolts) {
+      g.strokeStyle = bolt.color;
+      g.lineWidth = 3;
+      g.beginPath();
+      const x = worldX(bolt.x);
+      const y = worldY(bolt.y);
+      g.moveTo(x, y - 90);
+      g.lineTo(x - 6, y - 40);
+      g.lineTo(x + 4, y - 20);
+      g.lineTo(x, y);
+      g.stroke();
+    }
+    for (const ring of rings) {
+      g.strokeStyle = ring.color;
+      g.globalAlpha = Math.max(0, ring.life * 2);
+      g.lineWidth = 4;
+      g.beginPath();
+      g.arc(worldX(ring.x), worldY(ring.y), ring.r, 0, Math.PI * 2);
+      g.stroke();
+      g.globalAlpha = 1;
+    }
+    g.save();
+    g.translate(worldX(player.x), worldY(player.y));
+    g.rotate(player.aim || 0);
+    if (player.iframe > 0 && Math.floor(player.iframe * 16) % 2 === 0) g.globalAlpha = 0.55;
+    if (state.hero === "zhuge") {
+      g.fillStyle = "#243044";
+      g.beginPath();
+      g.arc(0, 0, 13, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#f3e6cf";
+      g.beginPath();
+      g.ellipse(16, 0, 11, 6, 0, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = "#1a120c";
+      g.stroke();
+    } else {
+      g.fillStyle = "#1b735c";
+      g.beginPath();
+      g.arc(0, 0, 13, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = "#e2c56a";
+      g.lineWidth = 3;
+      g.beginPath();
+      g.arc(16, 0, 14, 0.2, 2.2);
+      g.stroke();
+    }
+    g.restore();
+    g.globalAlpha = 1;
+    g.font = "bold 13px Palatino, Georgia, serif";
+    g.textAlign = "center";
+    for (const item of floats) {
+      g.fillStyle = "#1a120c";
+      g.fillText(item.text, worldX(item.x), worldY(item.y));
+    }
+  }
+
+  function loop(now) {
+    raf = requestAnimationFrame(loop);
+    if (!loop.last) loop.last = now;
+    const delta = Math.min(0.1, (now - loop.last) / 1000);
+    loop.last = now;
+    if (state.mode === "playing") {
+      loop.acc = (loop.acc || 0) + delta;
+      let steps = 0;
+      while (loop.acc >= STEP && steps < 3) {
+        update(STEP);
+        loop.acc -= STEP;
+        steps += 1;
+      }
+    } else {
+      loop.acc = 0;
+      for (let i = bolts.length - 1; i >= 0; i--) {
+        bolts[i].life -= delta;
+        if (bolts[i].life <= 0) bolts.splice(i, 1);
+      }
+    }
+    draw();
+    if (hooks.onFrame) hooks.onFrame();
+  }
+
+  function weaponRows() {
+    return state.weapons.map((w) => {
+      const def = WEAPONS[w.id];
+      const evolved = !!def.evolved;
+      let note = "";
+      if (!evolved && w.level >= def.max) {
+        const mate = PASSIVES[def.evolveWith];
+        note = mate ? `Evolves with ${mate.name}` : "";
+      }
+      return { id: w.id, name: def.name, level: w.level, evolved, note };
+    });
+  }
+
+  function passiveRows() {
+    return Object.keys(state.passives)
+      .filter((id) => state.passives[id] > 0 && PASSIVES[id])
+      .map((id) => ({ id, name: PASSIVES[id].name, level: state.passives[id] }));
+  }
+
+  function bossLive() {
+    return enemies.find((e) => e.alive && e.boss) || null;
+  }
+
+  function snapshot() {
+    const d = derived();
+    const boss = bossLive();
+    const meta = stageMeta();
+    let objective = `${meta.boss} ${formatTime(Math.max(0, BOSS_AT - state.time))}`;
+    if (state.bossSpawned && !state.bossDead) objective = meta.boss;
+    if (state.bossDead) objective = "Hold";
+    return {
+      mode: state.mode,
+      hero: state.hero,
+      stage: state.stage,
+      hp: state.hp,
+      maxHp: d.maxHp,
+      level: state.level,
+      xp: state.xp,
+      xpNeed: xpNeeded(state.level),
+      kills: state.kills,
+      time: state.time,
+      x: player.x,
+      y: player.y,
+      fired: state.fired,
+      holdFire: state.holdFire,
+      weapons: weaponRows(),
+      passives: { ...state.passives },
+      choices: state.choices.map(present),
+      enemies: enemies
+        .filter((e) => e.alive)
+        .map((e) => ({
+          kind: e.kind,
+          x: e.x,
+          y: e.y,
+          sx: e.sx,
+          sy: e.sy,
+          thrusts: e.thrusts,
+          charges: e.charges,
+          shots: e.shots,
+          windup: e.windup,
+          elite: e.elite,
+          boss: e.boss,
+          name: e.name,
+        })),
+      arrows: arrows.filter((a) => a.alive).length,
+      projectiles: projectiles.filter((p) => p.alive).length,
+      seen: { ...state.seen },
+      hudWeapon: hudWeapon(),
+      objective,
+      boss: boss
+        ? { name: boss.name, hp: boss.hp, max: boss.maxHp }
+        : null,
+      muted,
+    };
+  }
+
+  function hudWeapon() {
+    const w = state.weapons[0];
+    if (!w || !WEAPONS[w.id]) return "";
+    const extra = state.weapons.length - 1;
+    const name = WEAPONS[w.id].short;
+    return extra > 0 ? `${name} +${extra}` : name;
+  }
+
+  function getPause() {
+    const d = derived();
+    return {
+      hp: `${Math.ceil(state.hp)} / ${d.maxHp}`,
+      speed: Math.round(d.speed),
+      damage: `x${d.damage.toFixed(2)}`,
+      area: `x${d.area.toFixed(2)}`,
+      cooldown: `x${d.cooldown.toFixed(2)}`,
+      pickup: Math.round(d.pickup),
+      armor: `x${d.armor.toFixed(2)}`,
+      amount: d.amount,
+      duration: `x${d.duration.toFixed(2)}`,
+      recovery: d.recovery,
+      time: formatTime(state.time),
+      kills: state.kills,
+      level: state.level,
+      weapons: weaponRows(),
+      passives: passiveRows(),
+    };
+  }
+
+  function endCopy() {
+    const meta = stageMeta();
+    if (state.mode === "victory") return state.holdWin ? meta.hold : meta.victory;
+    return meta.defeat;
+  }
+
+  const debug = {
+    getState: snapshot,
+    getPause,
+    audio: audioDebug,
+    setRoster,
+    showTitle,
+    holdFire(v) {
+      state.holdFire = !!v;
+    },
+    clearEnemies() {
+      for (const e of enemies) e.alive = false;
+    },
+    resetSeen() {
+      state.seen = blankSeen();
+    },
+    spawn(kind, x, y, hp) {
+      return spawnEnemy(kind, x, y, { hp });
+    },
+    spawnElite(kind, x, y) {
+      return spawnEnemy(kind, x, y, { elite: true, hp: 40 });
+    },
+    slayKind(kind) {
+      const e = enemies.find((item) => item.alive && item.kind === kind && !item.boss);
+      if (e) killEnemy(e);
+    },
+    setWeapon(id, level) {
+      let w = state.weapons.find((item) => item.id === id);
+      if (!w) {
+        w = { id, level: 1, cd: 0.1, spin: 0, soundCd: 0, tick: 0 };
+        state.weapons.push(w);
+      }
+      w.level = level;
+    },
+    addPassive(id, n) {
+      if (!PASSIVES[id]) return;
+      state.passives[id] = Math.max(pass(id), n);
+    },
+    forceLevelUp() {
+      state.levelUps += 1;
+      if (state.mode === "playing" || state.mode === "paused") {
+        if (state.mode === "paused") state.held = false;
+        openLevel();
       }
     },
-    debug: {
-      getState: () => fillView(),
-      setWeapon(rank) {
-        state.weapon = clamp(rank, 1, 6);
-        player.atk = 0;
-      },
-      hurt(n) {
-        player.iframe = 0;
-        hurt(n, { en: "the vanguard", zh: "袁军", kind: "foot" });
-      },
-      killBoss() {
-        if (state.mode === "title") startRun();
-        if (!state.bossSpawned) {
-          spawnEnemy("boss", player.x + 90, player.y);
-          state.bossSpawned = true;
-        }
-        if (state.mode === "milestone" || state.mode === "paused" || state.mode === "levelup") state.mode = "playing";
-        const boss = state.boss;
-        if (boss && boss.alive) damageEnemy(boss, 99999, 0);
-      },
-      spawnNear(kind) {
-        spawnEnemy(kind || "foot", player.x + 80, player.y);
-      },
-      slayKind(kind) {
-        for (const e of enemies) {
-          if (!e.alive || e.kind !== kind) continue;
-          damageEnemy(e, 99999, 0);
-          return true;
-        }
-        return false;
-      },
-      spawnScroll() {
-        if (state.mode !== "playing") return false;
-        spawnOrb(player.x + 12, player.y, 0, "scroll");
-        return true;
-      },
-      gradeScroll,
-      closeScroll,
-      setRoster,
-      showTitle() {
-        showTitle();
-      },
+    hurt(n) {
+      hurtPlayer(n);
+    },
+    killBoss() {
+      const boss = enemies.find((e) => e.alive && e.boss);
+      if (boss) killEnemy(boss);
+    },
+    quiet() {
+      state.spawnT = 9999;
+      state.eliteT = 9999;
+    },
+    pause() {
+      setPaused(true);
+    },
+    resume() {
+      setPaused(false);
     },
   };
 
-  state.muted = !!state.best.muted;
-  return api;
+  ensureTerrain(true);
+  syncMusic();
+
+  return {
+    setHooks(next) {
+      hooks.onFrame = next.onFrame || null;
+      hooks.onEvent = next.onEvent || null;
+    },
+    startRun,
+    showTitle,
+    setRoster,
+    choose,
+    setPaused,
+    continueMilestone,
+    holdForDive,
+    releaseHold,
+    toggleMute,
+    getMuted: () => muted,
+    getMode: () => state.mode,
+    getState: snapshot,
+    getPause,
+    getChoices: () => state.choices.map(present),
+    getBest() {
+      const save = loadSave();
+      return {
+        time: formatTime(save.bestTime || 0),
+        kills: save.bestKills || 0,
+        level: save.bestLevel || 0,
+      };
+    },
+    getRoster() {
+      const hero = heroMeta();
+      const stage = STAGES[hero.stage];
+      const weapon = WEAPONS[hero.weapon];
+      return {
+        hero: state.hero,
+        heroName: hero.name,
+        courtesy: hero.courtesy,
+        stage: hero.stage,
+        stageName: stage.name,
+        place: stage.place,
+        year: stage.year,
+        weapon: weapon.name,
+        blurb: hero.blurb,
+      };
+    },
+    endCopy,
+    milestoneCopy: () => stageMeta().milestone,
+    setKeys(down, code) {
+      const id = String(code || "").toLowerCase();
+      if (down) keys.add(id);
+      else keys.delete(id);
+    },
+    setTouch(active, x, y) {
+      touch.active = !!active;
+      touch.x = x || 0;
+      touch.y = y || 0;
+    },
+    clearInput() {
+      keys.clear();
+      touch.active = false;
+    },
+    resize,
+    startLoop() {
+      resize();
+      if (!raf) raf = requestAnimationFrame(loop);
+    },
+    debug,
+  };
 }

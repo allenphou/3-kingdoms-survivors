@@ -17,8 +17,8 @@ function fit() {
 let game = null;
 
 function unlock() {
-  unlockAudio();
   if (game) setMuted(game.getMuted());
+  unlockAudio();
 }
 
 document.addEventListener("pointerdown", unlock, { capture: true });
